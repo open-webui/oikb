@@ -34,7 +34,9 @@ class _DebouncedHandler(FileSystemEventHandler):
     def _should_ignore(self, path: str) -> bool:
         """Skip events for ignored files/directories."""
         parts = Path(path).parts
-        return any(part in self._ignore or part.startswith(".") for part in parts)
+        return any(
+            part in self._ignore or part.startswith((".", "~$")) for part in parts
+        )
 
     def on_any_event(self, event: FileSystemEvent) -> None:
         if event.is_directory:

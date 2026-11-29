@@ -74,7 +74,7 @@ class FilesystemConnector(BaseConnector):
         """Recursive directory walker."""
         for child in sorted(directory.iterdir()):
             # Always skip built-in ignores.
-            if child.name in self.builtin_ignore or child.name.startswith("."):
+            if child.name in self.builtin_ignore or child.name.startswith((".", "~$")):
                 continue
 
             relative_path = (
