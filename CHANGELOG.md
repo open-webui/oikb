@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Zammad knowledge bases**: sync answers from a Zammad help center as plain text, with categories as folders and one folder per language in multilingual knowledge bases. Only published answers sync by default. The `states` option adds internal, draft or archived answers, and scheduled publish and archive dates are respected.
 - **Source links in synced text**: with `include-source-header`, synced Confluence, Notion and Jira text files start with a link to the original page and its last edit date, so a cited snippet can be traced back. Set it per source or under `defaults:`, or pass `--include-source-header`, which turns it on for every source in `.oikb.yaml` mode. Off by default, and turning it on or off uploads the affected files once more.
+- **Failed file list**: `oikb failures` lists the files Open WebUI failed to process, with the reason it gave, and `oikb failures --clear` or `oikb reset --kb-id` lets the next sync upload them again. A file still processing 24 hours after upload counts as failed.
 - **Watch mode on network shares**: `oikb watch --polling` checks the folder on a timer, so changes made from another machine to an SMB, CIFS or NFS share are picked up. `--polling-interval` sets the seconds between checks (default 5).
 - **Jira comments**: `comments=true` appends each issue's comments to its Markdown, and issue descriptions keep their structure.
 - **Web sync certificate setting**: `WEB_VERIFY_SSL=false` turns off certificate checks for sites with self-signed or internal certificates. Uploads to Open WebUI keep checking the certificate.
@@ -17,21 +18,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **Repeated uploads of failed files**: a file Open WebUI accepted but failed to process, for example on duplicate content or a file with no text, was uploaded again on every sync until the server ran out of disk. The next sync now checks how processing went and skips a failed file until it changes at the source. A file still processing after 24 hours counts as failed too. `oikb failures` lists these files with the reason Open WebUI gave, and `oikb failures --clear` or `oikb reset --kb-id` lets the next sync upload them again. A file that processed fine but never reached the Knowledge Base is added to it instead of being uploaded again.
+- **Repeated uploads of failed files**: a file Open WebUI accepted but failed to process, for example on duplicate content or a file with no text, was uploaded again on every sync until the server ran out of disk. The next sync now checks how processing went and skips a failed file until it changes at the source. A file that processed fine but never reached the Knowledge Base is added to it instead of being uploaded again.
 - **Large SharePoint folders**: folders with more than 200 items were cut short without an error, and files from the missing part were deleted from the Knowledge Base on the next run. Every page of a folder is now listed.
 - **SharePoint file updates**: new versions of a SharePoint file are synced again. Before, they kept the same checksum and were never picked up.
 - **`**/` patterns**: include, exclude and `.oikbignore` patterns such as `**/*.md` and `docs/**/*.md` now also match files at the top of the folder.
 - **Watch mode syncing itself**: `oikb watch` no longer starts another sync because the previous sync read the files.
 - **Office lock files**: a folder holding an open Office document no longer fails the sync with Permission denied on its `~$` lock file.
-- **Bitbucket sign-in**: `BITBUCKET_TOKEN` and per-source tokens are used again instead of syncing unauthenticated. A user and app password set on a source win over a global token.
+- **Bitbucket sign-in**: `BITBUCKET_TOKEN` and per-source tokens are now used instead of syncing unauthenticated. A user and app password set on a source win over a global token.
 - **Webhooks for split repositories**: a GitHub or GitLab push, and Slack and Confluence events, now sync every Knowledge Base fed by that repository, not only the first one.
 - **Knowledge Bases with more than 30 files**: `oikb ls` and `oikb status` now see every file instead of the first 30.
 - **Web sites with a trailing-slash redirect**: web sync no longer gets 404s on sites that redirect the start address to add a slash.
-- **Google Drive apostrophes**: files with an apostrophe in the name sync again.
+- **Google Drive apostrophes**: files with an apostrophe in the name now sync.
 - **Empty filter keys**: an empty `filter:` key in `.oikb.yaml`, or an empty `auth:` key on a Gitea webhook source, no longer stops the daemon and config sync.
 - **Configuration checks**: `oikb validate` names the entry that is missing its source and still checks the others, applies the rules for sources that share a Knowledge Base, and `--deep` reports local setup errors as such instead of as an unreachable server.
 - **Daemon config path**: when no sync entries are found, the error names the path it looked in instead of a placeholder.
-- **Alpine arm64 image**: the Alpine image builds on ARM again.
+- **Alpine arm64 image**: the Alpine image now builds on ARM.
 - **Setup docs**: the README and compose example mount `.oikb.yaml` where the image looks for it, the healthcheck works on the default image, and the config examples no longer send a GitHub token to Open WebUI.
 
 ### Changed
