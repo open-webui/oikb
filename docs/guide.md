@@ -1072,3 +1072,7 @@ oikb validate --deep # Verify API + KB connectivity
 
 Open WebUI → Knowledge → click a KB → the ID is in the URL:
 `http://localhost:3000/knowledge/8f3a2b1c-1234-5678-9abc-def012345678`
+
+### Web sync fails on a self-signed certificate
+
+Set `WEB_VERIFY_SSL=false` to skip TLS certificate checks for the web connector only. The connection to Open WebUI is still verified.

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -58,10 +59,12 @@ class WebConnector(BaseConnector):
         self._parsed = urlparse(self.url)
         self._domain = f"{self._parsed.scheme}://{self._parsed.netloc}"
 
+        verify_ssl = os.environ.get("WEB_VERIFY_SSL", "true").lower() not in {"false", "0", "no"}
         self._http = httpx.Client(
             timeout=30.0,
             follow_redirects=True,
             headers={"User-Agent": "oikb/0.1 (+https://github.com/open-webui/oikb)"},
+            verify=verify_ssl,
         )
 
         # Cache: url -> text content.
