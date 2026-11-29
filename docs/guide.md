@@ -226,7 +226,8 @@ sources:
   - name: docs
     source: github:${GITHUB_ORG}/docs
     kb-id: ${KB_DOCS_ID}
-    token: ${GITHUB_TOKEN}
+    auth:
+      token: ${GITHUB_TOKEN}
     notify:
       url: ${SLACK_WEBHOOK:-https://hooks.slack.com/fallback}
 ```
