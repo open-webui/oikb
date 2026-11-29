@@ -75,7 +75,7 @@ def run_entries_sync(
                 part in {"", ".", ".."} for part in prefix.split("/")
             )) or "\\" in prefix:
                 raise ValueError("target-path must be a relative directory path")
-            filters = entry.get("filter", {})
+            filters = entry.get("filter") or {}
             manifest_filter = build_manifest_filter(
                 include=filters.get("include"),
                 exclude=filters.get("exclude"),

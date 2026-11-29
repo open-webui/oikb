@@ -53,7 +53,7 @@ def _prepare_gitea_metadata(entry: dict) -> dict:
         raise ValueError("Gitea webhook sources require kb-id")
     parsed = parse_gitea_source(entry["source"])
     parsed["path"] = entry.get("path") if entry.get("path") is not None else parsed["path"]
-    with GiteaConnector(**parsed, branch=entry.get("branch"), **entry.get("auth", {})) as connector:
+    with GiteaConnector(**parsed, branch=entry.get("branch"), **(entry.get("auth") or {})) as connector:
         return {"secret": secret, "base_url": connector._base_url,
                 "full_name": f"{connector.owner}/{connector.repo}".casefold(),
                 "wiki": connector.is_wiki, "branch": connector.branch}
