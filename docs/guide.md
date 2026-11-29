@@ -14,6 +14,7 @@ A complete guide to syncing content into Open WebUI Knowledge Bases.
   - [Generating with oikb init](#generating-with-oikb-init)
   - [Manual Setup](#manual-setup)
   - [Global Defaults](#global-defaults)
+  - [Source Links in Synced Text](#source-links-in-synced-text)
   - [Environment Variable Interpolation](#environment-variable-interpolation)
 - [Sources](#sources)
   - [Local Directories](#local-directories)
@@ -222,6 +223,28 @@ sources:
 ```
 
 Per-entry values override defaults. Nested dicts (filter, notify) are deep-merged.
+
+### Source Links in Synced Text
+
+With `include-source-header`, synced Confluence, Notion and Jira text files start with a link to the original page and its last edit date:
+
+```text
+Source: https://example.atlassian.net/wiki/pages/viewpage.action?pageId=123456
+Last edited: 2026-11-20T09:15:00.000Z
+```
+
+Set it per entry or under `defaults:` (off by default):
+
+```yaml
+defaults:
+  include-source-header: true
+```
+
+`--include-source-header` turns it on for `oikb sync` and `oikb diff`, and in `.oikb.yaml` mode for every entry.
+
+- Only `.txt` and `.md` files get the header, so Jira JSON output is left unchanged.
+- It is only visible when the first chunk of a document is retrieved.
+- Turning it on or off re-uploads the affected files once.
 
 ### Environment Variable Interpolation
 
@@ -1014,6 +1037,7 @@ oikb sync [SOURCE]                  Incremental sync
 oikb sync --dry-run                 Preview without uploading
 oikb sync --max-file-size 50mb      Skip large files
 oikb sync --concurrency 4           Parallel uploads
+oikb sync --include-source-header   Start synced text with its source link
 oikb sync --scan-secrets            Block files with credentials
 oikb watch <dir> --kb-id ID         Auto-sync on file change
 oikb daemon                         Start scheduled daemon

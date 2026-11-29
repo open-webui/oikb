@@ -434,6 +434,12 @@ def _parse_auth_option(pairs: tuple[str, ...]) -> dict[str, str]:
 @click.option("--concurrency", default=1, type=int, help="Parallel upload workers (default: 1, sequential).")
 @click.option("--max-file-size", default=None, help="Skip files larger than this (e.g. 50mb, 1gb).")
 @click.option(
+    "--include-source-header",
+    is_flag=True,
+    help="Start each synced text file with a link to the original page and its last edit date "
+    "(Confluence, Notion, Jira). In .oikb.yaml mode it turns the header on for every entry.",
+)
+@click.option(
     "--auth",
     "auth_pairs",
     multiple=True,
@@ -455,6 +461,7 @@ def sync(
     name: str | None,
     concurrency: int,
     max_file_size: str | None,
+    include_source_header: bool,
     auth_pairs: tuple[str, ...],
 ):
     """Incremental sync from a source to a Knowledge Base.
@@ -474,6 +481,8 @@ def sync(
                 err=True,
             )
             sys.exit(1)
+        if include_source_header:
+            entries = [{**entry, "include-source-header": True} for entry in entries]
 
         from oikb.kb_sync import group_entries_by_kb, run_entries_sync
 
@@ -547,6 +556,9 @@ def sync(
     except (FileNotFoundError, ImportError, ValueError) as e:
         click.echo(click.style(f"Error: {e}", fg="red"), err=True)
         sys.exit(1)
+    if include_source_header:
+        from oikb.kb_sync import _SourceHeaderConnector
+        connector = _SourceHeaderConnector(connector)
 
     try:
         client = _make_client(url, token)
@@ -598,6 +610,12 @@ def sync(
 @click.option("--path", "source_path", default=None, help="Subdirectory within the source.")
 @click.option("-v", "--verbose", is_flag=True, help="Show detailed output.")
 @click.option(
+    "--include-source-header",
+    is_flag=True,
+    help="Start each synced text file with a link to the original page and its last edit date "
+    "(Confluence, Notion, Jira).",
+)
+@click.option(
     "--auth",
     "auth_pairs",
     multiple=True,
@@ -614,6 +632,7 @@ def diff(
     branch: str | None,
     source_path: str | None,
     verbose: bool,
+    include_source_header: bool,
     auth_pairs: tuple[str, ...],
 ):
     """Preview what a sync would do (alias for sync --dry-run)."""
@@ -628,6 +647,9 @@ def diff(
     except (FileNotFoundError, ImportError, ValueError) as e:
         click.echo(click.style(f"Error: {e}", fg="red"), err=True)
         sys.exit(1)
+    if include_source_header:
+        from oikb.kb_sync import _SourceHeaderConnector
+        connector = _SourceHeaderConnector(connector)
 
     try:
         client = _make_client(url, token)

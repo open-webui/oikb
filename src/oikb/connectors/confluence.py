@@ -214,7 +214,17 @@ class ConfluenceConnector(BaseConnector):
         checksum = hashlib.sha256(f"{page_id}:v{version}".encode()).hexdigest()[:16]
         filename = self._safe_name(title) + ".txt"
         path = self._page_path(page, pages_by_id)
-        return ManifestEntry(filename=filename, path=path, checksum=checksum, size=0)
+        page_version = page.get("version", {})
+        base_url = str(self._http.base_url).rstrip("/")
+        return ManifestEntry(
+            filename=filename,
+            path=path,
+            checksum=checksum,
+            size=0,
+            source_url=f"{base_url}/pages/viewpage.action?pageId={page_id}",
+            # v2 reports the version date as createdAt, v1 as when.
+            last_edited=page_version.get("createdAt") or page_version.get("when"),
+        )
 
     def _page_path(
         self, page: dict[str, Any], pages_by_id: dict[str, dict[str, Any]]
