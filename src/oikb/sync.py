@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -21,10 +22,14 @@ from rich.progress import (
 
 from oikb.client import OikbClient
 from oikb.connectors import BaseConnector, ManifestEntry, SourceFileUnavailable
+from oikb.history import SyncHistory
 from oikb.ignore import glob_match
 
 # Stderr console for progress output (keeps stdout clean for piping).
 _console = Console(stderr=True)
+
+# Open WebUI never finishes a file whose processing was cut off, e.g. by a restart.
+_MAX_PROCESSING_HOURS = 24
 
 
 @dataclass
@@ -37,6 +42,7 @@ class SyncResult:
     unmodified: int = 0
     dirs_created: int = 0
     dirs_removed: int = 0
+    skipped_failed: int = 0
     errors: list[str] | None = None
     warnings: list[str] | None = None
 
@@ -58,6 +64,8 @@ class SyncResult:
             parts.append(f"{self.dirs_created} dirs created")
         if self.dirs_removed:
             parts.append(f"{self.dirs_removed} dirs removed")
+        if self.skipped_failed:
+            parts.append(f"{self.skipped_failed} skipped (failed to process)")
         return ", ".join(parts) if parts else "nothing to do"
 
 
@@ -155,14 +163,24 @@ def run_sync(
     result = SyncResult()
     result.errors = []
     result.warnings = []
+    try:
+        history = SyncHistory()
+    except (OSError, sqlite3.Error) as e:
+        click.echo(
+            click.style(f"  ⚠ Files Open WebUI failed to process cannot be remembered: {e}", fg="yellow"),
+            err=True,
+        )
+        history = None
 
     try:
         return _run_sync_inner(
             client, connector, kb_id, dry_run, verbose, quiet,
-            manifest_filter, concurrency, result, cancel_requested,
+            manifest_filter, concurrency, result, cancel_requested, history,
         )
     finally:
         connector.close()
+        if history:
+            history.close()
 
 
 def _run_sync_inner(
@@ -176,6 +194,7 @@ def _run_sync_inner(
     concurrency: int,
     result: SyncResult,
     cancel_requested: Callable[[], bool] | None,
+    history: SyncHistory | None,
 ) -> SyncResult:
     """Inner sync logic, separated for clean connector cleanup."""
     show_progress = not quiet and not dry_run
@@ -231,6 +250,73 @@ def _run_sync_inner(
 
     result.unmodified = unmodified_count
 
+    manifest_by_key = {(e.path, e.filename): e for e in manifest}
+    reported = {_entry_key(e) for e in (*added, *modified)}
+    not_uploaded: set[tuple[str, str]] = set()
+    to_link: list[tuple[str, str, str]] = []
+
+    tracked = history.tracked_uploads(kb_id) if history else {}
+    for key, upload in tracked.items():
+        check_stop()
+        path, filename = key
+        display = f"{path}/{filename}" if path else filename
+        if key not in reported:  # linked, or gone from the source
+            if not dry_run:
+                history.untrack_upload(kb_id, path, filename)
+            continue
+        manifest_entry = manifest_by_key.get(key)
+        if not manifest_entry:
+            result.errors.append(f"File not in manifest: {display}")
+            not_uploaded.add(key)
+            continue
+        if manifest_entry.checksum != upload["checksum"]:
+            continue
+        if upload["error"]:
+            not_uploaded.add(key)
+            result.skipped_failed += 1
+            continue
+        if dry_run:
+            continue
+
+        try:
+            status = client.get_file_status(upload["file_id"])
+            error = client.get_file_error(upload["file_id"]) if status == "failed" else None
+        except httpx.HTTPError as e:
+            result.errors.append(f"{display}: could not check processing status: {e}")
+            not_uploaded.add(key)
+            continue
+
+        if status is None:  # gone from the server, upload again
+            continue
+        if status in ("pending", "processing"):
+            hours_since_upload = (time.time() - upload["uploaded_at"]) / 3600
+            if hours_since_upload >= _MAX_PROCESSING_HOURS:
+                history.mark_upload_failed(
+                    kb_id,
+                    path,
+                    filename,
+                    f"still processing {_MAX_PROCESSING_HOURS} hours after upload",
+                )
+                result.skipped_failed += 1
+        elif status == "failed":
+            history.mark_upload_failed(kb_id, path, filename, error or "failed to process")
+            result.skipped_failed += 1
+        elif status == "completed":
+            to_link.append((path, filename, upload["file_id"]))
+        else:  # a state oikb does not know, upload again
+            continue
+        not_uploaded.add(key)
+
+    added = [e for e in added if _entry_key(e) not in not_uploaded]
+    modified = [e for e in modified if _entry_key(e) not in not_uploaded]
+
+    if result.skipped_failed and not quiet:
+        notice = f"  Skipping {result.skipped_failed} file(s) Open WebUI failed to process (see 'oikb failures')"
+        if show_progress:
+            _console.print(f"[yellow]{notice}[/yellow]")
+        else:
+            click.echo(click.style(notice, fg="yellow"), err=True)
+
     if show_progress:
         parts = []
         if added:
@@ -279,7 +365,7 @@ def _run_sync_inner(
         return result
 
     # Nothing to do?
-    if not added and not modified and not deleted and not mkdir and not rmdir:
+    if not added and not modified and not deleted and not mkdir and not rmdir and not to_link:
         return result
 
     # ── 4. Cleanup stale files ─────────────────────────────────
@@ -318,9 +404,24 @@ def _run_sync_inner(
         directory_map[dir_path] = resp.get("id", "")
         result.dirs_created += 1
 
-    # ── 6. Upload files ────────────────────────────────────────
-    manifest_by_key = {(e.path, e.filename): e for e in manifest}
+    # ── Link processed files ───────────────────────────────────
+    for path, filename, file_id in to_link:
+        check_stop()
+        directory_id = directory_map.get(path) if path else None
+        try:
+            client.add_file_to_kb(kb_id, file_id, directory_id=directory_id)
+        except httpx.HTTPError as e:
+            if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 400:
+                history.mark_upload_failed(kb_id, path, filename, _response_detail(e.response) or str(e))
+                result.skipped_failed += 1
+            else:
+                display = f"{path}/{filename}" if path else filename
+                result.errors.append(f"{display}: could not link to the Knowledge Base: {e}")
+            continue
+        history.untrack_upload(kb_id, path, filename)
+        result.added += 1
 
+    # ── 6. Upload files ────────────────────────────────────────
     files_to_upload = [
         *[(a, "added") for a in added],
         *[(m, "modified") for m in modified],
@@ -358,7 +459,7 @@ def _run_sync_inner(
                     return ("warning", f"{display}: empty content, skipping")
                 check_stop()
                 directory_id = directory_map.get(path) if path else None
-                client.upload_file(
+                resp = client.upload_file(
                     file_content=content,
                     filename=filename,
                     kb_id=kb_id,
@@ -367,6 +468,8 @@ def _run_sync_inner(
                 )
                 if progress is not None:
                     progress.update(task_id, advance=1, description=f"[cyan]{display}[/cyan]")
+                if history and isinstance(resp, dict):
+                    history.track_upload(kb_id, path, filename, manifest_entry.checksum, resp["id"])
                 return (change_type, None)
             except SourceFileUnavailable as e:
                 message = f"{display}: {e}"
@@ -381,13 +484,7 @@ def _run_sync_inner(
                     check_stop()
                     last_err = e
                     continue
-                detail = e.response.text.strip()
-                try:
-                    payload = e.response.json()
-                    if isinstance(payload, dict) and payload.get("detail"):
-                        detail = str(payload["detail"])
-                except ValueError:
-                    pass
+                detail = _response_detail(e.response)
                 last_err = RuntimeError(f"{e} — {detail}") if detail else e
                 break
             except SyncCancelled:
@@ -456,6 +553,23 @@ def _run_sync_inner(
                 _tally(_upload_one(i, entry, change_type, None, None))
 
     return result
+
+
+def _entry_key(entry: dict) -> tuple[str, str]:
+    """(path, filename) of a diff entry."""
+    return (entry.get("path", ""), entry["filename"])
+
+
+def _response_detail(response: httpx.Response) -> str:
+    """The server's error text, preferring the JSON detail field."""
+    detail = response.text.strip()
+    try:
+        payload = response.json()
+        if isinstance(payload, dict) and payload.get("detail"):
+            detail = str(payload["detail"])
+    except ValueError:
+        pass
+    return detail
 
 
 def _echo_file_entry(entry: dict, prefix: str, color: str) -> None:

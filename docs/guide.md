@@ -1089,6 +1089,8 @@ oikb status --kb-id ID              Show KB info
 oikb history                        View sync history
 oikb history --json                 JSON output
 oikb history --errors               Failed syncs only
+oikb failures                       List files Open WebUI failed to process
+oikb failures --clear               Forget them (uploaded again next sync)
 oikb reset --kb-id ID               Delete all files in a KB
 oikb config set url <url>           Save Open WebUI URL
 oikb config set token <token>       Save API key
@@ -1128,6 +1130,19 @@ You're running `oikb sync` without arguments and there's no `.oikb.yaml` in the 
 oikb validate        # Check config syntax
 oikb validate --deep # Verify API + KB connectivity
 ```
+
+### Files show as "skipped (failed to process)"
+
+Open WebUI accepts every upload and processes the file afterwards. Processing can fail, for example when the text is identical to a file already in the KB or the file has no extractable text, and such a file never gets linked to the KB. oikb checks on the next sync how processing went and skips a failed file until it changes at the source. A file still processing 24 hours after upload (for example because the server restarted mid-processing) counts as failed too. A file that processed fine but never got linked is linked on the next sync instead of being uploaded again.
+
+oikb keeps the list of failed files in its history database (`history.db` in the oikb config folder: `$OIKB_CONFIG_DIR`, by default `~/.config/oikb`, or `~/.oikb` when that folder does not exist). If that folder cannot be written, syncs still run but print a warning and upload failed files again every time. In Docker, Kubernetes or CI, put it on a volume, otherwise every fresh run forgets the list and uploads those files again.
+
+```bash
+oikb failures           # which files failed, and the reason Open WebUI gave
+oikb failures --clear   # forget them, the next sync uploads them again
+```
+
+`oikb reset --kb-id ID` also forgets the failed files of that KB.
 
 ### How do I find my KB ID?
 

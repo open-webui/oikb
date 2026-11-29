@@ -38,6 +38,7 @@ For multi-source, scheduled sync, or daemon mode — run `oikb init` to generate
 | `oikb diff <source>` | Preview what a sync would do |
 | `oikb validate` | Validate `.oikb.yaml` without running |
 | `oikb history` | View sync history |
+| `oikb failures` | List files Open WebUI failed to process |
 | `oikb ls` | List files in a Knowledge Base |
 | `oikb status` | Show KB info and file count |
 | `oikb reset` | Delete all files in a Knowledge Base |

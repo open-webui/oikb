@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -772,6 +773,8 @@ def watch(
 )
 def reset(url: str | None, token: str | None, kb: str | None, keep_directories: bool):
     """Reset a Knowledge Base (delete all files)."""
+    from oikb.history import SyncHistory
+
     if not kb:
         click.echo(click.style("--kb-id is required.", fg="red"), err=True)
         sys.exit(1)
@@ -789,6 +792,14 @@ def reset(url: str | None, token: str | None, kb: str | None, keep_directories: 
         sys.exit(1)
     finally:
         client.close()
+
+    try:
+        hist = SyncHistory()
+    except (OSError, sqlite3.Error) as e:
+        click.echo(click.style(f"  ⚠ Failed files of this KB cannot be forgotten: {e}", fg="yellow"), err=True)
+    else:
+        hist.clear_failed_uploads(kb_id=kb)
+        hist.close()
 
     click.echo("Knowledge Base reset.")
 
@@ -1170,6 +1181,48 @@ def history(limit: int, kb_id: str | None, errors: bool, clear: bool, days: int,
         )
         if status == "error" and e.get("error_message"):
             click.echo(click.style(f"  Error: {e['error_message']}", fg="red"))
+
+
+# ── failures ────────────────────────────────────────────────────
+
+@cli.command()
+@click.option("--kb-id", default=None, help="Filter by Knowledge Base ID.")
+@click.option("--clear", is_flag=True, help="Forget the failed files so the next sync uploads them again.")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON.")
+def failures(kb_id: str | None, clear: bool, as_json: bool):
+    """List files Open WebUI failed to process."""
+    import json as json_mod
+    from oikb.history import SyncHistory
+
+    hist = SyncHistory()
+
+    if clear:
+        count = hist.clear_failed_uploads(kb_id=kb_id)
+        hist.close()
+        scope = f" for KB {kb_id}" if kb_id else ""
+        click.echo(f"Cleared {count} failed file(s){scope}.")
+        return
+
+    entries = hist.failed_uploads(kb_id=kb_id)
+    hist.close()
+
+    if as_json:
+        click.echo(json_mod.dumps(entries, indent=2, default=str))
+        return
+
+    if not entries:
+        click.echo("No files failed to process.")
+        return
+
+    click.echo(f"{'FILE':<60} {'KB-ID':<20} {'TIME'}")
+    click.echo("-" * 100)
+    for entry in entries:
+        path = entry["path"]
+        display = f"{path}/{entry['filename']}" if path else entry["filename"]
+        kb = entry["kb_id"][:18]
+        ago = _time_ago(entry["uploaded_at"])
+        click.echo(f"{display[:58]:<60} {kb:<20} {ago}")
+        click.echo(click.style(f"  Error: {entry['error']}", fg="red"))
 
 
 # ── Helpers ─────────────────────────────────────────────────────
