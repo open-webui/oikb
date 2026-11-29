@@ -1,6 +1,6 @@
 # 📚 oikb
 
-Keep your [Open WebUI](https://github.com/open-webui/open-webui) Knowledge Bases in sync. Point it at a local directory, a GitHub or Gitea repo, a Confluence space, an S3 bucket, Zotero, or any of 47 supported sources. Only new and modified files are uploaded via incremental source-checksum diffing.
+Keep your [Open WebUI](https://github.com/open-webui/open-webui) Knowledge Bases in sync. Point it at a local directory, a GitHub or Gitea repo, a Confluence space, an S3 bucket, Zotero, or any of 48 supported sources. Only new and modified files are uploaded via incremental source-checksum diffing.
 
 > [!IMPORTANT]
 > Requires **Open WebUI 0.9.6+**
@@ -38,6 +38,7 @@ For multi-source, scheduled sync, or daemon mode — run `oikb init` to generate
 | `oikb diff <source>` | Preview what a sync would do |
 | `oikb validate` | Validate `.oikb.yaml` without running |
 | `oikb history` | View sync history |
+| `oikb failures` | List files Open WebUI failed to process |
 | `oikb ls` | List files in a Knowledge Base |
 | `oikb status` | Show KB info and file count |
 | `oikb reset` | Delete all files in a Knowledge Base |
@@ -99,7 +100,7 @@ docker run -d \
   -e OPEN_WEBUI_API_KEY=sk-... \
   -e OIKB_API_KEY=your-daemon-key \
   -e LOG_FORMAT=json \
-  -v ./.oikb.yaml:/data/.oikb.yaml:ro \
+  -v ./.oikb.yaml:/app/.oikb.yaml:ro \
   -p 8080:8080 \
   ghcr.io/open-webui/oikb:latest daemon
 ```
@@ -121,7 +122,7 @@ services:
       - OIKB_API_KEY=${OIKB_API_KEY}
       - LOG_FORMAT=json
     volumes:
-      - ./.oikb.yaml:/data/.oikb.yaml:ro
+      - ./.oikb.yaml:/app/.oikb.yaml:ro
     command: daemon
     ports:
       - "8080:8080"
@@ -129,21 +130,21 @@ services:
       - open-webui
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/ready"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready')"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 15s
 ```
 
-## 47 Connectors
+## 48 Connectors
 
 | Category | Sources |
 |---|---|
 | **Code Repos** | GitHub, GitLab, Gitea, Bitbucket |
 | **Cloud Storage** | S3, GCS, Azure Blob, Dropbox, R2, Google Drive, SharePoint, Nextcloud, Egnyte, Oracle Cloud |
 | **Wikis & KBs** | Confluence, Notion, BookStack, Discourse, GitBook, Guru, Outline, Slab, Document360, DokuWiki, Google Sites |
-| **Ticketing** | Jira, Linear, Zendesk, Freshdesk, Asana, ClickUp, Airtable, ServiceNow, ProductBoard |
+| **Ticketing** | Jira, Linear, Zendesk, Freshdesk, Zammad, Asana, ClickUp, Airtable, ServiceNow, ProductBoard |
 | **Messaging** | Slack, Discord, Microsoft Teams, Gmail, Zulip |
 | **Meetings** | Gong, Fireflies |
 | **Forums** | XenForo |
@@ -179,6 +180,21 @@ and `auth.token` override the environment; `--url` and `--token` always configur
 Open WebUI. Repository scans and downloads use the same pinned commit. Wiki
 pages are checked and cached before syncing. See the [Gitea guide](docs/guide.md#gitea)
 for shared KBs, webhooks, compatibility tests, and wiki limitations.
+
+### Zammad
+
+Sync knowledge base answers from Zammad (no extra dependency):
+
+```bash
+export ZAMMAD_URL=https://support.example.com
+export ZAMMAD_TOKEN=your-token   # Needs knowledge_base.reader
+
+oikb sync zammad: --kb-id your-kb-id
+oikb sync 'zammad:support.example.com?states=published,internal' --kb-id your-agent-kb-id
+```
+
+Only published answers sync by default. See the [Zammad guide](docs/guide.md#zammad)
+for answer states, paths, and multilingual knowledge bases.
 
 ### Zotero
 
@@ -251,7 +267,8 @@ sources:
   - name: docs
     source: github:${GITHUB_ORG}/docs
     kb-id: ${KB_DOCS_ID}
-    token: ${GITHUB_TOKEN}
+    auth:
+      token: ${GITHUB_TOKEN}
     notify:
       url: ${SLACK_WEBHOOK:-https://hooks.slack.com/default}
 ```

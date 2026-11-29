@@ -44,6 +44,11 @@ class OikbClient:
     def close(self) -> None:
         self._http.close()
 
+    def get_health(self) -> None:
+        """GET /health — check that Open WebUI is up."""
+        resp = self._http.get(f"{self._base_url}/health")
+        resp.raise_for_status()
+
     # ── Sync API ────────────────────────────────────────────────
 
     def sync_diff(
@@ -103,6 +108,34 @@ class OikbClient:
         resp.raise_for_status()
         return resp.json()
 
+    def get_file_status(self, file_id: str) -> str | None:
+        """GET /files/{id}/process/status — processing state, None if the file is gone."""
+        resp = self._http.get(f"/files/{file_id}/process/status")
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json().get("status")
+
+    def get_file_error(self, file_id: str) -> str | None:
+        """GET /files/{id} — the reason Open WebUI stored for a failed file."""
+        resp = self._http.get(f"/files/{file_id}")
+        resp.raise_for_status()
+        return (resp.json().get("data") or {}).get("error")
+
+    def add_file_to_kb(
+        self,
+        kb_id: str,
+        file_id: str,
+        directory_id: str | None = None,
+    ) -> dict[str, Any]:
+        """POST /knowledge/{id}/file/add — link an existing file to a KB."""
+        payload: dict[str, Any] = {"file_id": file_id}
+        if directory_id:
+            payload["directory_id"] = directory_id
+        resp = self._http.post(f"/knowledge/{kb_id}/file/add", json=payload)
+        resp.raise_for_status()
+        return resp.json()
+
     # ── Directory management ────────────────────────────────────
 
     def create_directory(
@@ -150,10 +183,17 @@ class OikbClient:
 
     def list_kb_files(self, kb_id: str) -> list[dict[str, Any]]:
         """GET /knowledge/{id}/files — list files in a KB."""
-        resp = self._http.get(f"/knowledge/{kb_id}/files")
-        resp.raise_for_status()
-        data = resp.json()
-        return data.get("items", [])
+        files: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            resp = self._http.get(f"/knowledge/{kb_id}/files", params={"page": page})
+            resp.raise_for_status()
+            data = resp.json()
+            items = data.get("items", [])
+            files.extend(items)
+            if not items or len(files) >= data.get("total", 0):
+                return files
+            page += 1
 
     def count_kb_files(self, kb_id: str) -> int:
         """GET /knowledge/{id}/files — total file count for a KB."""

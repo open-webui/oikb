@@ -9,6 +9,7 @@ from typing import Callable
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
+from watchdog.observers.polling import PollingObserver
 
 # Read-only access events. A sync reads every file it hashes, so treating these
 # as changes would schedule the next sync from the current one.
@@ -34,7 +35,9 @@ class _DebouncedHandler(FileSystemEventHandler):
     def _should_ignore(self, path: str) -> bool:
         """Skip events for ignored files/directories."""
         parts = Path(path).parts
-        return any(part in self._ignore or part.startswith(".") for part in parts)
+        return any(
+            part in self._ignore or part.startswith((".", "~$")) for part in parts
+        )
 
     def on_any_event(self, event: FileSystemEvent) -> None:
         if event.is_directory:
@@ -57,6 +60,8 @@ def watch_directory(
     on_change: Callable[[], None],
     debounce_seconds: float = 1.0,
     ignore: frozenset[str] | None = None,
+    polling: bool = False,
+    polling_interval_seconds: float = 5.0,
 ) -> None:
     """Watch a directory for changes and call on_change after debounce.
 
@@ -67,6 +72,8 @@ def watch_directory(
         on_change:        Callback fired after changes settle.
         debounce_seconds: Quiet period before triggering sync.
         ignore:           File/dir names to ignore.
+        polling:          Poll instead of native events (network shares).
+        polling_interval_seconds: Seconds between polls.
     """
     path = Path(directory).resolve()
     if not path.is_dir():
@@ -78,7 +85,7 @@ def watch_directory(
         ignore=ignore,
     )
 
-    observer = Observer()
+    observer = PollingObserver(timeout=polling_interval_seconds) if polling else Observer()
     observer.schedule(handler, str(path), recursive=True)
     observer.start()
 

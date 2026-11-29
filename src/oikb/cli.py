@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -225,6 +226,15 @@ def _resolve_connector(
         parsed = parse_freshdesk_source(source)
         return FreshdeskConnector(domain=parsed.get("domain"))
 
+    if source.startswith("zammad:"):
+        from oikb.connectors.zammad import ZammadConnector, parse_zammad_source
+        parsed = parse_zammad_source(source)
+        return ZammadConnector(
+            base_url=auth.get("base_url") or parsed["base_url"],
+            token=auth.get("token"),
+            states=parsed["states"],
+        )
+
     if source.startswith("asana:"):
         from oikb.connectors.asana import AsanaConnector, parse_asana_source
         parsed = parse_asana_source(source)
@@ -434,6 +444,12 @@ def _parse_auth_option(pairs: tuple[str, ...]) -> dict[str, str]:
 @click.option("--concurrency", default=1, type=int, help="Parallel upload workers (default: 1, sequential).")
 @click.option("--max-file-size", default=None, help="Skip files larger than this (e.g. 50mb, 1gb).")
 @click.option(
+    "--include-source-header",
+    is_flag=True,
+    help="Start each synced text file with a link to the original page and its last edit date "
+    "(Confluence, Notion, Jira). In .oikb.yaml mode it turns the header on for every entry.",
+)
+@click.option(
     "--auth",
     "auth_pairs",
     multiple=True,
@@ -455,6 +471,7 @@ def sync(
     name: str | None,
     concurrency: int,
     max_file_size: str | None,
+    include_source_header: bool,
     auth_pairs: tuple[str, ...],
 ):
     """Incremental sync from a source to a Knowledge Base.
@@ -474,6 +491,8 @@ def sync(
                 err=True,
             )
             sys.exit(1)
+        if include_source_header:
+            entries = [{**entry, "include-source-header": True} for entry in entries]
 
         from oikb.kb_sync import group_entries_by_kb, run_entries_sync
 
@@ -547,6 +566,9 @@ def sync(
     except (FileNotFoundError, ImportError, ValueError) as e:
         click.echo(click.style(f"Error: {e}", fg="red"), err=True)
         sys.exit(1)
+    if include_source_header:
+        from oikb.kb_sync import _SourceHeaderConnector
+        connector = _SourceHeaderConnector(connector)
 
     try:
         client = _make_client(url, token)
@@ -598,6 +620,12 @@ def sync(
 @click.option("--path", "source_path", default=None, help="Subdirectory within the source.")
 @click.option("-v", "--verbose", is_flag=True, help="Show detailed output.")
 @click.option(
+    "--include-source-header",
+    is_flag=True,
+    help="Start each synced text file with a link to the original page and its last edit date "
+    "(Confluence, Notion, Jira).",
+)
+@click.option(
     "--auth",
     "auth_pairs",
     multiple=True,
@@ -614,6 +642,7 @@ def diff(
     branch: str | None,
     source_path: str | None,
     verbose: bool,
+    include_source_header: bool,
     auth_pairs: tuple[str, ...],
 ):
     """Preview what a sync would do (alias for sync --dry-run)."""
@@ -628,6 +657,9 @@ def diff(
     except (FileNotFoundError, ImportError, ValueError) as e:
         click.echo(click.style(f"Error: {e}", fg="red"), err=True)
         sys.exit(1)
+    if include_source_header:
+        from oikb.kb_sync import _SourceHeaderConnector
+        connector = _SourceHeaderConnector(connector)
 
     try:
         client = _make_client(url, token)
@@ -660,6 +692,8 @@ def diff(
 @common_options
 @click.option("--debounce", default=1.0, type=float, help="Seconds to wait after last change (default: 1.0).")
 @click.option("-v", "--verbose", is_flag=True, help="Show detailed progress.")
+@click.option("--polling", is_flag=True, help="Poll for changes instead of filesystem events (for SMB/CIFS/NFS shares).")
+@click.option("--polling-interval", default=5.0, type=click.FloatRange(min=0, min_open=True), help="Seconds between checks with --polling (default: 5.0).")
 @click.pass_context
 def watch(
     ctx: click.Context,
@@ -669,6 +703,8 @@ def watch(
     kb: str | None,
     debounce: float,
     verbose: bool,
+    polling: bool,
+    polling_interval: float,
 ):
     """Watch a local directory and sync on changes.
 
@@ -713,6 +749,8 @@ def watch(
             on_change=on_change,
             debounce_seconds=debounce,
             ignore=DEFAULT_IGNORE,
+            polling=polling,
+            polling_interval_seconds=polling_interval,
         )
     except FileNotFoundError as e:
         click.echo(click.style(f"Error: {e}", fg="red"), err=True)
@@ -735,6 +773,8 @@ def watch(
 )
 def reset(url: str | None, token: str | None, kb: str | None, keep_directories: bool):
     """Reset a Knowledge Base (delete all files)."""
+    from oikb.history import SyncHistory
+
     if not kb:
         click.echo(click.style("--kb-id is required.", fg="red"), err=True)
         sys.exit(1)
@@ -752,6 +792,14 @@ def reset(url: str | None, token: str | None, kb: str | None, keep_directories: 
         sys.exit(1)
     finally:
         client.close()
+
+    try:
+        hist = SyncHistory()
+    except (OSError, sqlite3.Error) as e:
+        click.echo(click.style(f"  ⚠ Failed files of this KB cannot be forgotten: {e}", fg="yellow"), err=True)
+    else:
+        hist.clear_failed_uploads(kb_id=kb)
+        hist.close()
 
     click.echo("Knowledge Base reset.")
 
@@ -954,7 +1002,7 @@ def validate(config_file: str | None, deep: bool):
     from oikb.config import source_status_keys
     from oikb.webhooks import prepare_webhook_entries
     try:
-        source_status_keys(entries)
+        source_status_keys([entry for entry in entries if entry.get("source") and entry.get("kb-id")])
         prepare_webhook_entries(entries)
     except (ValueError, TypeError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -968,10 +1016,15 @@ def validate(config_file: str | None, deep: bool):
                 url=entries[0].get("url"),
                 token=entries[0].get("token"),
             )
-            click.echo(click.style("  ✓ API reachable", fg="green") + f"  {client._http.base_url}")
+        except Exception as e:
+            click.echo(click.style(f"  ✗ Cannot set up the Open WebUI client: {type(e).__name__}: {e}", fg="red"))
+            sys.exit(1)
+        try:
+            client.get_health()
         except Exception as e:
             click.echo(click.style(f"  ✗ Cannot reach Open WebUI: {e}", fg="red"))
             sys.exit(1)
+        click.echo(click.style("  ✓ API reachable", fg="green") + f"  {client._http.base_url}")
 
     has_errors = False
     for i, entry in enumerate(entries, 1):
@@ -1036,13 +1089,15 @@ def validate(config_file: str | None, deep: bool):
 @click.option("--no-server", is_flag=True, help="Run scheduler only, no HTTP server.")
 @click.option("--config", "config_file", default=None, type=click.Path(), help="Path to .oikb.yaml (default: ./.oikb.yaml).")
 @click.option("--log-format", default=None, type=click.Choice(["text", "json"]), help="Log output format (default: text, env: LOG_FORMAT).")
-def daemon(port: int, no_server: bool, config_file: str | None, log_format: str | None):
+@click.option("--log-level", default=None, type=click.Choice(["DEBUG", "INFO", "WARNING", "ERROR"]), help="Log level (default: INFO, env: LOG_LEVEL).")
+def daemon(port: int, no_server: bool, config_file: str | None, log_format: str | None, log_level: str | None):
     """Run as a long-lived daemon with scheduled sync.
 
     Reads .oikb.yaml and syncs each source on its configured interval.
     Exposes /health, /history, and /sync endpoints.
     """
     log_format = log_format or os.environ.get("LOG_FORMAT", "text")
+    log_level = log_level or os.environ.get("LOG_LEVEL", "INFO")
 
     if config_file:
         import yaml
@@ -1057,7 +1112,8 @@ def daemon(port: int, no_server: bool, config_file: str | None, log_format: str 
         entries = _load_oikb_yaml()
 
     if not entries:
-        click.echo(click.style("No sync entries found. Create a .oikb.yaml file at {yaml_path}.", fg="red"), err=True)
+        yaml_path = Path(config_file or ".oikb.yaml").resolve()
+        click.echo(click.style(f"No sync entries found in {yaml_path}.", fg="red"), err=True)
         sys.exit(1)
 
     # Validate entries.
@@ -1067,7 +1123,7 @@ def daemon(port: int, no_server: bool, config_file: str | None, log_format: str 
             sys.exit(1)
 
     from oikb.daemon import start_daemon
-    start_daemon(entries=entries, port=port, no_server=no_server, log_format=log_format)
+    start_daemon(entries=entries, port=port, no_server=no_server, log_format=log_format, log_level=log_level)
 
 
 # ── history ─────────────────────────────────────────────────────
@@ -1125,6 +1181,48 @@ def history(limit: int, kb_id: str | None, errors: bool, clear: bool, days: int,
         )
         if status == "error" and e.get("error_message"):
             click.echo(click.style(f"  Error: {e['error_message']}", fg="red"))
+
+
+# ── failures ────────────────────────────────────────────────────
+
+@cli.command()
+@click.option("--kb-id", default=None, help="Filter by Knowledge Base ID.")
+@click.option("--clear", is_flag=True, help="Forget the failed files so the next sync uploads them again.")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON.")
+def failures(kb_id: str | None, clear: bool, as_json: bool):
+    """List files Open WebUI failed to process."""
+    import json as json_mod
+    from oikb.history import SyncHistory
+
+    hist = SyncHistory()
+
+    if clear:
+        count = hist.clear_failed_uploads(kb_id=kb_id)
+        hist.close()
+        scope = f" for KB {kb_id}" if kb_id else ""
+        click.echo(f"Cleared {count} failed file(s){scope}.")
+        return
+
+    entries = hist.failed_uploads(kb_id=kb_id)
+    hist.close()
+
+    if as_json:
+        click.echo(json_mod.dumps(entries, indent=2, default=str))
+        return
+
+    if not entries:
+        click.echo("No files failed to process.")
+        return
+
+    click.echo(f"{'FILE':<60} {'KB-ID':<20} {'TIME'}")
+    click.echo("-" * 100)
+    for entry in entries:
+        path = entry["path"]
+        display = f"{path}/{entry['filename']}" if path else entry["filename"]
+        kb = entry["kb_id"][:18]
+        ago = _time_ago(entry["uploaded_at"])
+        click.echo(f"{display[:58]:<60} {kb:<20} {ago}")
+        click.echo(click.style(f"  Error: {entry['error']}", fg="red"))
 
 
 # ── Helpers ─────────────────────────────────────────────────────

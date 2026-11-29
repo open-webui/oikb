@@ -179,7 +179,7 @@ class GDriveConnector(BaseConnector):
                 resp = (
                     self._service.files()
                     .list(
-                        q=f"'{current_folder}' in parents and name = '{segment}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+                        q=f"'{current_folder}' in parents and name = '{_escape_query_value(segment)}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
                         fields="files(id)",
                         supportsAllDrives=True,
                         includeItemsFromAllDrives=True,
@@ -195,7 +195,7 @@ class GDriveConnector(BaseConnector):
         resp = (
             self._service.files()
             .list(
-                q=f"'{current_folder}' in parents and name = '{search_name}' and trashed = false",
+                q=f"'{current_folder}' in parents and name = '{_escape_query_value(search_name)}' and trashed = false",
                 fields="files(id)",
                 supportsAllDrives=True,
                 includeItemsFromAllDrives=True,
@@ -204,6 +204,10 @@ class GDriveConnector(BaseConnector):
         )
         files = resp.get("files", [])
         return files[0]["id"] if files else None
+
+
+def _escape_query_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
 def parse_gdrive_source(source: str) -> dict[str, str | None]:

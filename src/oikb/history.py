@@ -34,6 +34,17 @@ CREATE TABLE IF NOT EXISTS sync_log (
 CREATE INDEX IF NOT EXISTS idx_sync_log_kb_id  ON sync_log(kb_id);
 CREATE INDEX IF NOT EXISTS idx_sync_log_source ON sync_log(source);
 CREATE INDEX IF NOT EXISTS idx_sync_log_status ON sync_log(status);
+
+CREATE TABLE IF NOT EXISTS tracked_upload (
+    kb_id       TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    filename    TEXT NOT NULL,
+    checksum    TEXT NOT NULL,
+    file_id     TEXT NOT NULL,
+    uploaded_at REAL NOT NULL,
+    error       TEXT,
+    PRIMARY KEY (kb_id, path, filename)
+);
 """
 
 
@@ -173,6 +184,94 @@ class SyncHistory:
             cursor = conn.execute(
                 "DELETE FROM sync_log WHERE created_at < ?", (cutoff,)
             )
+            conn.commit()
+            return cursor.rowcount
+
+    def track_upload(
+        self,
+        kb_id: str,
+        path: str,
+        filename: str,
+        checksum: str,
+        file_id: str,
+    ) -> None:
+        """Remember an upload so the next sync can check how processing went."""
+        if not self._all_conns:
+            return
+
+        with self._get_conn() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO tracked_upload
+                   (kb_id, path, filename, checksum, file_id, uploaded_at, error)
+                   VALUES (?, ?, ?, ?, ?, ?, NULL)""",
+                (kb_id, path, filename, checksum, file_id, time.time()),
+            )
+            conn.commit()
+
+    def mark_upload_failed(self, kb_id: str, path: str, filename: str, error: str) -> None:
+        """Mark a tracked upload as failed to process, so syncs skip it until it changes."""
+        if not self._all_conns:
+            return
+
+        with self._get_conn() as conn:
+            conn.execute(
+                "UPDATE tracked_upload SET error = ? WHERE kb_id = ? AND path = ? AND filename = ?",
+                (error, kb_id, path, filename),
+            )
+            conn.commit()
+
+    def untrack_upload(self, kb_id: str, path: str, filename: str) -> None:
+        """Forget a tracked upload."""
+        if not self._all_conns:
+            return
+
+        with self._get_conn() as conn:
+            conn.execute(
+                "DELETE FROM tracked_upload WHERE kb_id = ? AND path = ? AND filename = ?",
+                (kb_id, path, filename),
+            )
+            conn.commit()
+
+    def tracked_uploads(self, kb_id: str) -> dict[tuple[str, str], dict[str, Any]]:
+        """Map of (path, filename) -> tracked upload for a KB."""
+        if not self._all_conns:
+            return {}
+
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM tracked_upload WHERE kb_id = ?", (kb_id,)
+            ).fetchall()
+            return {(row["path"], row["filename"]): dict(row) for row in rows}
+
+    def failed_uploads(self, kb_id: str | None = None) -> list[dict[str, Any]]:
+        """List tracked uploads Open WebUI failed to process, newest first."""
+        if not self._all_conns:
+            return []
+
+        sql = "SELECT * FROM tracked_upload WHERE error IS NOT NULL"
+        params: list[Any] = []
+        if kb_id:
+            sql += " AND kb_id = ?"
+            params.append(kb_id)
+        sql += " ORDER BY uploaded_at DESC"
+
+        with self._get_conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+            return [dict(row) for row in rows]
+
+    def clear_failed_uploads(self, kb_id: str | None = None) -> int:
+        """Forget failed uploads so the next sync uploads them again. Returns count deleted."""
+        if not self._all_conns:
+            return 0
+
+        sql = "DELETE FROM tracked_upload WHERE error IS NOT NULL"
+        params: list[Any] = []
+        if kb_id:
+            sql += " AND kb_id = ?"
+            params.append(kb_id)
+
+        with self._get_conn() as conn:
+            cursor = conn.execute(sql, params)
             conn.commit()
             return cursor.rowcount
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from contextlib import ExitStack
 from dataclasses import replace
 from typing import Callable
@@ -40,6 +41,40 @@ class _CombinedConnector(BaseConnector):
         return connector.read_file(original_path, filename)
 
 
+class _SourceHeaderConnector(BaseConnector):
+    def __init__(self, inner: BaseConnector):
+        self._inner = inner
+        self._headers: dict[tuple[str, str], bytes] = {}
+
+    def build_manifest(self) -> list[ManifestEntry]:
+        manifest: list[ManifestEntry] = []
+        for item in self._inner.build_manifest():
+            lines: list[str] = []
+            if item.source_url:
+                lines.append(f"Source: {item.source_url}")
+            if item.last_edited:
+                lines.append(f"Last edited: {item.last_edited}")
+            is_text = item.filename.endswith((".txt", ".md"))
+            if not lines or not is_text:
+                manifest.append(item)
+                continue
+            header = "\n".join(lines) + "\n\n"
+            self._headers[(item.path, item.filename)] = header.encode()
+            checksum = hashlib.sha256(f"{item.checksum}\n{header}".encode()).hexdigest()[:16]
+            manifest.append(replace(item, checksum=checksum))
+        return manifest
+
+    def read_file(self, path: str, filename: str) -> bytes:
+        content = self._inner.read_file(path, filename)
+        header = self._headers.get((path, filename))
+        if not content or header is None:
+            return content
+        return header + content
+
+    def close(self) -> None:
+        self._inner.close()
+
+
 def run_entries_sync(
     client: OikbClient,
     entries: list[dict],
@@ -75,7 +110,7 @@ def run_entries_sync(
                 part in {"", ".", ".."} for part in prefix.split("/")
             )) or "\\" in prefix:
                 raise ValueError("target-path must be a relative directory path")
-            filters = entry.get("filter", {})
+            filters = entry.get("filter") or {}
             manifest_filter = build_manifest_filter(
                 include=filters.get("include"),
                 exclude=filters.get("exclude"),
@@ -85,6 +120,8 @@ def run_entries_sync(
                 entry["source"], branch=entry.get("branch"), path=entry.get("path"),
                 auth=entry.get("auth", {}),
             ))
+            if entry.get("include-source-header"):
+                connector = _SourceHeaderConnector(connector)
             source_manifest = connector.build_manifest()
             if manifest_filter:
                 source_manifest = manifest_filter(source_manifest)

@@ -16,12 +16,16 @@ class ManifestEntry:
                   Empty string for root-level files.
         checksum: Stable source checksum or version fingerprint (e.g. a Git blob ID).
         size:     File size in bytes.
+        source_url:  Link to the original page, if the source has one.
+        last_edited: When the original page was last edited, as the source reports it.
     """
 
     filename: str
     path: str
     checksum: str
     size: int
+    source_url: str | None = None
+    last_edited: str | None = None
 
     def to_dict(self) -> dict:
         return {

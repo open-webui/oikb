@@ -14,6 +14,7 @@ A complete guide to syncing content into Open WebUI Knowledge Bases.
   - [Generating with oikb init](#generating-with-oikb-init)
   - [Manual Setup](#manual-setup)
   - [Global Defaults](#global-defaults)
+  - [Source Links in Synced Text](#source-links-in-synced-text)
   - [Environment Variable Interpolation](#environment-variable-interpolation)
 - [Sources](#sources)
   - [Local Directories](#local-directories)
@@ -25,6 +26,7 @@ A complete guide to syncing content into Open WebUI Knowledge Bases.
   - [Cloud Storage (S3 / GCS / Azure)](#cloud-storage-s3--gcs--azure)
   - [SharePoint](#sharepoint)
   - [Nextcloud](#nextcloud)
+  - [Zammad](#zammad)
   - [All Connectors](#all-connectors)
 - [Filtering](#filtering)
   - [Include / Exclude Globs](#include--exclude-globs)
@@ -117,7 +119,13 @@ Auto-sync when files change:
 oikb watch ./docs --kb-id your-kb-id
 ```
 
-Uses filesystem events (not polling) so changes are picked up instantly.
+Uses filesystem events by default, so changes are picked up instantly.
+
+On a network share (SMB, CIFS, NFS), changes made on other machines raise no events and are missed. Add `--polling` to check the folder on a timer instead, every `--polling-interval` seconds (default 5):
+
+```bash
+oikb watch /mnt/share/docs --kb-id your-kb-id --polling
+```
 
 ---
 
@@ -217,6 +225,28 @@ sources:
 
 Per-entry values override defaults. Nested dicts (filter, notify) are deep-merged.
 
+### Source Links in Synced Text
+
+With `include-source-header`, synced Confluence, Notion and Jira text files start with a link to the original page and its last edit date:
+
+```text
+Source: https://example.atlassian.net/wiki/pages/viewpage.action?pageId=123456
+Last edited: 2026-11-20T09:15:00.000Z
+```
+
+Set it per entry or under `defaults:` (off by default):
+
+```yaml
+defaults:
+  include-source-header: true
+```
+
+`--include-source-header` turns it on for `oikb sync` and `oikb diff`, and in `.oikb.yaml` mode for every entry.
+
+- Only `.txt` and `.md` files get the header, so Jira JSON output is left unchanged.
+- It is only visible when the first chunk of a document is retrieved.
+- Turning it on or off re-uploads the affected files once.
+
 ### Environment Variable Interpolation
 
 All string values support `${VAR}` and `${VAR:-default}`:
@@ -226,7 +256,8 @@ sources:
   - name: docs
     source: github:${GITHUB_ORG}/docs
     kb-id: ${KB_DOCS_ID}
-    token: ${GITHUB_TOKEN}
+    auth:
+      token: ${GITHUB_TOKEN}
     notify:
       url: ${SLACK_WEBHOOK:-https://hooks.slack.com/fallback}
 ```
@@ -275,7 +306,11 @@ oikb sync gitlab:owner/repo --kb-id your-kb-id
 oikb sync bitbucket:owner/repo --kb-id your-kb-id
 ```
 
-Requires `GITLAB_TOKEN` or `BITBUCKET_TOKEN` respectively.
+GitLab requires `GITLAB_TOKEN`. Bitbucket takes either an access token in
+`BITBUCKET_TOKEN`, or your account email in `BITBUCKET_USER` with an Atlassian
+API token in `BITBUCKET_APP_PASSWORD`. If both kinds are set, the token is used.
+The same keys work per source as `token`, `user` and `app_password`, and a user
+and password set on a source win over a global `BITBUCKET_TOKEN`.
 
 ### Gitea
 
@@ -566,6 +601,42 @@ sources:
     interval: 1h
 ```
 
+### Zammad
+
+Sync answers from a Zammad knowledge base:
+
+```bash
+export ZAMMAD_URL=https://support.example.com
+export ZAMMAD_TOKEN=your-token
+
+oikb sync zammad: --kb-id your-kb-id
+oikb sync 'zammad:support.example.com?states=published,internal' --kb-id your-agent-kb-id
+```
+
+| Setting | Description |
+|---|---|
+| `auth.base_url` / `ZAMMAD_URL` | Zammad root URL; a URL in the source (`zammad:support.example.com`) works too. |
+| `auth.token` / `ZAMMAD_TOKEN` | Access token with `knowledge_base.reader`; `knowledge_base.editor` is needed for drafts and archived answers. |
+| `?states=` | Comma-separated answer states to sync: `published` (default), `internal`, `draft`, `archived`. |
+
+Only published answers sync by default, so a Knowledge Base used by a
+customer-facing model does not pick up internal answers. Add `internal` for a
+Knowledge Base used by agents.
+
+Each answer becomes `<category>/<subcategory>/<answer-id>_<title>.txt` with the
+title as a heading and the answer body as plain text. A multilingual knowledge
+base syncs every translation under a locale folder such as `de-de/`. A sync only
+downloads answers whose answer or translation changed. Attachments are not synced.
+
+```yaml
+sources:
+  - name: zammad-public
+    source: zammad:support.example.com
+    kb-id: your-kb-id
+    auth:
+      token: ${ZAMMAD_TOKEN}
+```
+
 ### Zotero
 
 Sync PDF attachment text from Zotero collections into KB directories. A bare
@@ -599,14 +670,14 @@ Optional settings:
 
 ### All Connectors
 
-47 connectors available. See the full list:
+48 connectors available. See the full list:
 
 | Category | Sources |
 |---|---|
 | **Git** | GitHub, GitLab, Gitea, Bitbucket |
 | **Cloud Storage** | S3, GCS, Azure Blob, Dropbox, R2, Google Drive, SharePoint, Nextcloud, Egnyte, Oracle Cloud |
 | **Wikis & KBs** | Confluence, Notion, BookStack, Discourse, GitBook, Guru, Outline, Slab, Document360, DokuWiki, Google Sites |
-| **Ticketing** | Jira, Linear, Zendesk, Freshdesk, Asana, ClickUp, Airtable, ServiceNow, ProductBoard |
+| **Ticketing** | Jira, Linear, Zendesk, Freshdesk, Zammad, Asana, ClickUp, Airtable, ServiceNow, ProductBoard |
 | **Messaging** | Slack, Discord, Microsoft Teams, Gmail, Zulip |
 | **Meetings** | Gong, Fireflies |
 | **Forums** | XenForo |
@@ -817,6 +888,8 @@ Output (one JSON object per line):
 {"ts":"2025-05-21T06:00:01Z","level":"INFO","logger":"oikb.daemon","msg":"Synced github:owner/repo → abc123: 3 added (1823ms)"}
 ```
 
+In both text and JSON format, set the level with `--log-level` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, default `INFO`) or `LOG_LEVEL`.
+
 ### Failure Notifications
 
 POST to a webhook on sync error:
@@ -900,7 +973,7 @@ services:
       - open-webui
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/ready"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready')"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -1001,10 +1074,12 @@ oikb sync [SOURCE]                  Incremental sync
 oikb sync --dry-run                 Preview without uploading
 oikb sync --max-file-size 50mb      Skip large files
 oikb sync --concurrency 4           Parallel uploads
+oikb sync --include-source-header   Start synced text with its source link
 oikb sync --scan-secrets            Block files with credentials
 oikb watch <dir> --kb-id ID         Auto-sync on file change
 oikb daemon                         Start scheduled daemon
 oikb daemon --log-format json       JSON logging
+oikb daemon --log-level DEBUG       Verbose logging (env: LOG_LEVEL)
 oikb daemon --config /path/to/yaml  Custom config path
 oikb diff <source> --kb-id ID       Preview changes
 oikb validate                       Check .oikb.yaml syntax
@@ -1014,6 +1089,8 @@ oikb status --kb-id ID              Show KB info
 oikb history                        View sync history
 oikb history --json                 JSON output
 oikb history --errors               Failed syncs only
+oikb failures                       List files Open WebUI failed to process
+oikb failures --clear               Forget them (uploaded again next sync)
 oikb reset --kb-id ID               Delete all files in a KB
 oikb config set url <url>           Save Open WebUI URL
 oikb config set token <token>       Save API key
@@ -1054,7 +1131,24 @@ oikb validate        # Check config syntax
 oikb validate --deep # Verify API + KB connectivity
 ```
 
+### Files show as "skipped (failed to process)"
+
+Open WebUI accepts every upload and processes the file afterwards. Processing can fail, for example when the text is identical to a file already in the KB or the file has no extractable text, and such a file never gets linked to the KB. oikb checks on the next sync how processing went and skips a failed file until it changes at the source. A file still processing 24 hours after upload (for example because the server restarted mid-processing) counts as failed too. A file that processed fine but never got linked is linked on the next sync instead of being uploaded again.
+
+oikb keeps the list of failed files in its history database (`history.db` in the oikb config folder: `$OIKB_CONFIG_DIR`, by default `~/.config/oikb`, or `~/.oikb` when that folder does not exist). If that folder cannot be written, syncs still run but print a warning and upload failed files again every time. In Docker, Kubernetes or CI, put it on a volume, otherwise every fresh run forgets the list and uploads those files again.
+
+```bash
+oikb failures           # which files failed, and the reason Open WebUI gave
+oikb failures --clear   # forget them, the next sync uploads them again
+```
+
+`oikb reset --kb-id ID` also forgets the failed files of that KB.
+
 ### How do I find my KB ID?
 
 Open WebUI → Knowledge → click a KB → the ID is in the URL:
 `http://localhost:3000/knowledge/8f3a2b1c-1234-5678-9abc-def012345678`
+
+### Web sync fails on a self-signed certificate
+
+Set `WEB_VERIFY_SSL=false` to skip TLS certificate checks for the web connector only. The connection to Open WebUI is still verified.

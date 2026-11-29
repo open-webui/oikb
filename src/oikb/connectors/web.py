@@ -7,6 +7,8 @@ Uses sitemap.xml for discovery or same-domain link crawling.
 from __future__ import annotations
 
 import hashlib
+import logging
+import os
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -16,6 +18,8 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from oikb.connectors import BaseConnector, ManifestEntry
+
+log = logging.getLogger(__name__)
 
 
 def _html_to_text(html: str) -> str:
@@ -49,16 +53,18 @@ class WebConnector(BaseConnector):
         delay: float = 0.5,
         max_pages: int = 500,
     ):
-        self.url = url.rstrip("/")
+        self.url = url
         self.delay = delay
         self.max_pages = max_pages
         self._parsed = urlparse(self.url)
         self._domain = f"{self._parsed.scheme}://{self._parsed.netloc}"
 
+        verify_ssl = os.environ.get("WEB_VERIFY_SSL", "true").lower() not in {"false", "0", "no"}
         self._http = httpx.Client(
             timeout=30.0,
             follow_redirects=True,
             headers={"User-Agent": "oikb/0.1 (+https://github.com/open-webui/oikb)"},
+            verify=verify_ssl,
         )
 
         # Cache: url -> text content.
@@ -107,7 +113,8 @@ class WebConnector(BaseConnector):
                 if self.delay > 0:
                     time.sleep(self.delay)
 
-            except Exception:
+            except Exception as exc:
+                log.warning("Page failed for %s: %r", url, exc)
                 continue
 
         entries.sort(key=lambda e: e.display_path)
@@ -124,8 +131,8 @@ class WebConnector(BaseConnector):
             urls = self._parse_sitemap(sitemap_url)
             if urls:
                 return urls
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("Sitemap %s unavailable, crawling links: %r", sitemap_url, exc)
 
         # Fall back to crawling.
         return self._crawl_links()
@@ -168,10 +175,11 @@ class WebConnector(BaseConnector):
             try:
                 resp = self._http.get(url)
                 resp.raise_for_status()
+                visited.add(str(resp.url))
 
                 # Extract same-domain links.
                 for match in re.finditer(r'href=["\']([^"\']+)["\']', resp.text):
-                    link = urljoin(url, match.group(1))
+                    link = urljoin(str(resp.url), match.group(1))
                     parsed = urlparse(link)
                     # Same domain, no fragments, no query params.
                     clean = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
