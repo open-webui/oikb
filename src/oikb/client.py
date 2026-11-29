@@ -44,6 +44,11 @@ class OikbClient:
     def close(self) -> None:
         self._http.close()
 
+    def get_health(self) -> None:
+        """GET /health — check that Open WebUI is up."""
+        resp = self._http.get(f"{self._base_url}/health")
+        resp.raise_for_status()
+
     # ── Sync API ────────────────────────────────────────────────
 
     def sync_diff(

@@ -968,10 +968,15 @@ def validate(config_file: str | None, deep: bool):
                 url=entries[0].get("url"),
                 token=entries[0].get("token"),
             )
-            click.echo(click.style("  ✓ API reachable", fg="green") + f"  {client._http.base_url}")
+        except Exception as e:
+            click.echo(click.style(f"  ✗ Cannot set up the Open WebUI client: {type(e).__name__}: {e}", fg="red"))
+            sys.exit(1)
+        try:
+            client.get_health()
         except Exception as e:
             click.echo(click.style(f"  ✗ Cannot reach Open WebUI: {e}", fg="red"))
             sys.exit(1)
+        click.echo(click.style("  ✓ API reachable", fg="green") + f"  {client._http.base_url}")
 
     has_errors = False
     for i, entry in enumerate(entries, 1):
