@@ -7,6 +7,7 @@ Uses sitemap.xml for discovery or same-domain link crawling.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -16,6 +17,8 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from oikb.connectors import BaseConnector, ManifestEntry
+
+log = logging.getLogger(__name__)
 
 
 def _html_to_text(html: str) -> str:
@@ -107,7 +110,8 @@ class WebConnector(BaseConnector):
                 if self.delay > 0:
                     time.sleep(self.delay)
 
-            except Exception:
+            except Exception as exc:
+                log.warning("Page failed for %s: %r", url, exc)
                 continue
 
         entries.sort(key=lambda e: e.display_path)
@@ -124,8 +128,8 @@ class WebConnector(BaseConnector):
             urls = self._parse_sitemap(sitemap_url)
             if urls:
                 return urls
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("Sitemap %s unavailable, crawling links: %r", sitemap_url, exc)
 
         # Fall back to crawling.
         return self._crawl_links()

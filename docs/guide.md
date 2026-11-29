@@ -828,6 +828,8 @@ Output (one JSON object per line):
 {"ts":"2025-05-21T06:00:01Z","level":"INFO","logger":"oikb.daemon","msg":"Synced github:owner/repo → abc123: 3 added (1823ms)"}
 ```
 
+In both text and JSON format, set the level with `--log-level` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, default `INFO`) or `LOG_LEVEL`.
+
 ### Failure Notifications
 
 POST to a webhook on sync error:
@@ -1016,6 +1018,7 @@ oikb sync --scan-secrets            Block files with credentials
 oikb watch <dir> --kb-id ID         Auto-sync on file change
 oikb daemon                         Start scheduled daemon
 oikb daemon --log-format json       JSON logging
+oikb daemon --log-level DEBUG       Verbose logging (env: LOG_LEVEL)
 oikb daemon --config /path/to/yaml  Custom config path
 oikb diff <source> --kb-id ID       Preview changes
 oikb validate                       Check .oikb.yaml syntax
