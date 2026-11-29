@@ -954,7 +954,7 @@ def validate(config_file: str | None, deep: bool):
     from oikb.config import source_status_keys
     from oikb.webhooks import prepare_webhook_entries
     try:
-        source_status_keys(entries)
+        source_status_keys([entry for entry in entries if entry.get("source") and entry.get("kb-id")])
         prepare_webhook_entries(entries)
     except (ValueError, TypeError) as exc:
         raise click.ClickException(str(exc)) from exc
