@@ -275,7 +275,11 @@ oikb sync gitlab:owner/repo --kb-id your-kb-id
 oikb sync bitbucket:owner/repo --kb-id your-kb-id
 ```
 
-Requires `GITLAB_TOKEN` or `BITBUCKET_TOKEN` respectively.
+GitLab requires `GITLAB_TOKEN`. Bitbucket takes either an access token in
+`BITBUCKET_TOKEN`, or your account email in `BITBUCKET_USER` with an Atlassian
+API token in `BITBUCKET_APP_PASSWORD`. If both kinds are set, the token is used.
+The same keys work per source as `token`, `user` and `app_password`, and a user
+and password set on a source win over a global `BITBUCKET_TOKEN`.
 
 ### Gitea
 

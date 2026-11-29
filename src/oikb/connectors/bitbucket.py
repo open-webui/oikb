@@ -1,7 +1,7 @@
 """Bitbucket connector — sync a Bitbucket repo to a Knowledge Base.
 
 Uses the Bitbucket Cloud REST API 2.0.
-Auth via BITBUCKET_USER + BITBUCKET_APP_PASSWORD env vars.
+Auth via BITBUCKET_TOKEN (access token), or BITBUCKET_USER + BITBUCKET_APP_PASSWORD.
 """
 
 from __future__ import annotations
@@ -18,18 +18,26 @@ class BitbucketConnector(BaseConnector):
     """Sync files from a Bitbucket repository."""
 
     def __init__(self, owner: str, repo: str, branch: str | None = None, path: str | None = None,
-                 user: str | None = None, app_password: str | None = None):
+                 user: str | None = None, app_password: str | None = None, token: str | None = None):
         self.owner = owner
         self.repo = repo
         self.branch = branch
         self.path = path.strip("/") if path else None
 
-        u = user or os.environ.get("BITBUCKET_USER", "")
-        p = app_password or os.environ.get("BITBUCKET_APP_PASSWORD", "")
+        if not token and not (user and app_password):
+            token = os.environ.get("BITBUCKET_TOKEN")
+        self._token = token
+        user = user or os.environ.get("BITBUCKET_USER", "")
+        app_password = app_password or os.environ.get("BITBUCKET_APP_PASSWORD", "")
+
+        headers: dict[str, str] = {}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
 
         self._http = httpx.Client(
             base_url="https://api.bitbucket.org/2.0",
-            auth=(u, p) if u and p else None,
+            headers=headers,
+            auth=(user, app_password) if user and app_password and not self._token else None,
             timeout=60.0,
         )
 
