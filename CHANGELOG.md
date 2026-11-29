@@ -39,10 +39,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Webhook replies**: GitHub and GitLab webhook replies report how many syncs were scheduled, like the Gitea reply, instead of naming one source.
 
-### Notes
-
-- **Failed-file record**: the list of failed files is kept in oikb's history database in its config folder (`$OIKB_CONFIG_DIR`, by default `~/.config/oikb`). Docker, Kubernetes and CI need that folder on a volume to keep it between runs. If the folder cannot be written, syncs still run with a warning, and failed files are uploaded again each time.
-
 ## [0.6.0] - 2026-10-21
 
 ### Added
