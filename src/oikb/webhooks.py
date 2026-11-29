@@ -131,14 +131,15 @@ async def gitea_webhook(request: Request):
     return {"status": "accepted", "scheduled": len(matches)}
 
 
-def _find_entry_by_source(prefix: str, match: str) -> dict | None:
-    """Find a .oikb.yaml entry matching a source and with webhook: true."""
+def _find_entries_by_source(prefix: str, match: str) -> list[dict]:
+    """Find one webhook-enabled .oikb.yaml entry per KB matching a source."""
+    matches = {}
     for hook in _hooks:
         entry = hook["entry"]
         source = entry.get("source", "")
         if source.startswith(prefix) and match in source:
-            return entry
-    return None
+            matches.setdefault(entry["kb-id"], entry)
+    return list(matches.values())
 
 
 def _verify_hmac_sha256(payload: bytes, signature: str, secret: str) -> bool:
@@ -160,11 +161,12 @@ async def github_webhook(request: Request):
 
     data = await request.json()
     repo = data.get("repository", {}).get("full_name", "")
-    entry = _find_entry_by_source("github:", repo)
-    if entry and _run_entry:
+    entries = _find_entries_by_source("github:", repo)
+    if entries and _run_entry:
         log.info(f"Webhook trigger: github push to {repo}")
-        asyncio.create_task(_run_entry(entry))
-        return {"status": "accepted", "source": entry["source"]}
+        for entry in entries:
+            asyncio.create_task(_run_entry(entry))
+        return {"status": "accepted", "scheduled": len(entries)}
     return {"status": "ignored", "reason": f"No matching entry for github:{repo}"}
 
 
@@ -179,11 +181,12 @@ async def gitlab_webhook(request: Request):
 
     data = await request.json()
     project = data.get("project", {}).get("path_with_namespace", "")
-    entry = _find_entry_by_source("gitlab:", project)
-    if entry and _run_entry:
+    entries = _find_entries_by_source("gitlab:", project)
+    if entries and _run_entry:
         log.info(f"Webhook trigger: gitlab push to {project}")
-        asyncio.create_task(_run_entry(entry))
-        return {"status": "accepted", "source": entry["source"]}
+        for entry in entries:
+            asyncio.create_task(_run_entry(entry))
+        return {"status": "accepted", "scheduled": len(entries)}
     return {"status": "ignored"}
 
 
@@ -209,10 +212,11 @@ async def slack_webhook(request: Request):
 
     event = data.get("event", {})
     channel = event.get("channel", "")
-    entry = _find_entry_by_source("slack:", channel)
-    if entry and _run_entry:
+    entries = _find_entries_by_source("slack:", channel)
+    if entries and _run_entry:
         log.info(f"Webhook trigger: slack message in {channel}")
-        asyncio.create_task(_run_entry(entry))
+        for entry in entries:
+            asyncio.create_task(_run_entry(entry))
         return {"status": "accepted"}
     return {"status": "ignored"}
 
@@ -222,9 +226,10 @@ async def confluence_webhook(request: Request):
     """Handle Confluence page update webhooks."""
     data = await request.json()
     space_key = data.get("page", {}).get("spaceKey", "") or data.get("space", {}).get("key", "")
-    entry = _find_entry_by_source("confluence:", space_key)
-    if entry and _run_entry:
+    entries = _find_entries_by_source("confluence:", space_key)
+    if entries and _run_entry:
         log.info(f"Webhook trigger: confluence update in {space_key}")
-        asyncio.create_task(_run_entry(entry))
+        for entry in entries:
+            asyncio.create_task(_run_entry(entry))
         return {"status": "accepted"}
     return {"status": "ignored"}
