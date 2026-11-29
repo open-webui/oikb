@@ -117,7 +117,13 @@ Auto-sync when files change:
 oikb watch ./docs --kb-id your-kb-id
 ```
 
-Uses filesystem events (not polling) so changes are picked up instantly.
+Uses filesystem events by default, so changes are picked up instantly.
+
+On a network share (SMB, CIFS, NFS), changes made on other machines raise no events and are missed. Add `--polling` to check the folder on a timer instead, every `--polling-interval` seconds (default 5):
+
+```bash
+oikb watch /mnt/share/docs --kb-id your-kb-id --polling
+```
 
 ---
 

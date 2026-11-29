@@ -660,6 +660,8 @@ def diff(
 @common_options
 @click.option("--debounce", default=1.0, type=float, help="Seconds to wait after last change (default: 1.0).")
 @click.option("-v", "--verbose", is_flag=True, help="Show detailed progress.")
+@click.option("--polling", is_flag=True, help="Poll for changes instead of filesystem events (for SMB/CIFS/NFS shares).")
+@click.option("--polling-interval", default=5.0, type=click.FloatRange(min=0, min_open=True), help="Seconds between checks with --polling (default: 5.0).")
 @click.pass_context
 def watch(
     ctx: click.Context,
@@ -669,6 +671,8 @@ def watch(
     kb: str | None,
     debounce: float,
     verbose: bool,
+    polling: bool,
+    polling_interval: float,
 ):
     """Watch a local directory and sync on changes.
 
@@ -713,6 +717,8 @@ def watch(
             on_change=on_change,
             debounce_seconds=debounce,
             ignore=DEFAULT_IGNORE,
+            polling=polling,
+            polling_interval_seconds=polling_interval,
         )
     except FileNotFoundError as e:
         click.echo(click.style(f"Error: {e}", fg="red"), err=True)
