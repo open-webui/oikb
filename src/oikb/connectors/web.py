@@ -49,7 +49,7 @@ class WebConnector(BaseConnector):
         delay: float = 0.5,
         max_pages: int = 500,
     ):
-        self.url = url.rstrip("/")
+        self.url = url
         self.delay = delay
         self.max_pages = max_pages
         self._parsed = urlparse(self.url)
@@ -168,10 +168,11 @@ class WebConnector(BaseConnector):
             try:
                 resp = self._http.get(url)
                 resp.raise_for_status()
+                visited.add(str(resp.url))
 
                 # Extract same-domain links.
                 for match in re.finditer(r'href=["\']([^"\']+)["\']', resp.text):
-                    link = urljoin(url, match.group(1))
+                    link = urljoin(str(resp.url), match.group(1))
                     parsed = urlparse(link)
                     # Same domain, no fragments, no query params.
                     clean = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
