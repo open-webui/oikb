@@ -150,10 +150,17 @@ class OikbClient:
 
     def list_kb_files(self, kb_id: str) -> list[dict[str, Any]]:
         """GET /knowledge/{id}/files — list files in a KB."""
-        resp = self._http.get(f"/knowledge/{kb_id}/files")
-        resp.raise_for_status()
-        data = resp.json()
-        return data.get("items", [])
+        files: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            resp = self._http.get(f"/knowledge/{kb_id}/files", params={"page": page})
+            resp.raise_for_status()
+            data = resp.json()
+            items = data.get("items", [])
+            files.extend(items)
+            if not items or len(files) >= data.get("total", 0):
+                return files
+            page += 1
 
     def count_kb_files(self, kb_id: str) -> int:
         """GET /knowledge/{id}/files — total file count for a KB."""
