@@ -225,6 +225,15 @@ def _resolve_connector(
         parsed = parse_freshdesk_source(source)
         return FreshdeskConnector(domain=parsed.get("domain"))
 
+    if source.startswith("zammad:"):
+        from oikb.connectors.zammad import ZammadConnector, parse_zammad_source
+        parsed = parse_zammad_source(source)
+        return ZammadConnector(
+            base_url=auth.get("base_url") or parsed["base_url"],
+            token=auth.get("token"),
+            states=parsed["states"],
+        )
+
     if source.startswith("asana:"):
         from oikb.connectors.asana import AsanaConnector, parse_asana_source
         parsed = parse_asana_source(source)
