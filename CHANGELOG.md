@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **Zotero → docling-serve PDF extraction**: set `OIKB_DOCLING=true` and `OIKB_DOCLING_URL` to route a Zotero library's PDF attachments through a running docling-serve instead of pymupdf. Tables stay structured and, if `OIKB_DOCLING_PARAMS` enables `picture_description_custom_config`, a vision model describes figures. Attachments land as `.md` so a markdown-aware chunker downstream gets the structure. Zotero's own indexed full text is skipped on this path so the extension on disk is always a truthful signal about what produced the bytes. Env vars are checked at daemon startup; a bad URL, bad JSON, or an unreachable docling-serve aborts with a message naming the offending var rather than failing on the first attachment. Checksums fold in the source PDF bytes plus a canonical-JSON fingerprint of the params, so transient docling outages keep the prior Knowledge Base entry in place and a param change triggers one re-ingest, once. The Open WebUI env names (`DOCLING_SERVER_URL`, `DOCLING_PARAMS`) are deliberately not read: a shared env file between the two apps never flips the switch by accident. See `docs/docling.md`.
+
 ## [0.6.1] - 2026-11-29
 
 ### Added
