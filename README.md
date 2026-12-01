@@ -207,6 +207,12 @@ oikb sync "zotero:Research" --kb-id your-kb-id # syncs only the 'Research' colle
 oikb sync "zotero:Research%%Machine Learning" --kb-id your-kb-id # syncs only the 'Machine Learning' subcollection
 ```
 
+PDF attachments are extracted with pymupdf and emitted as `.txt`. HTML
+snapshots (web pages saved via the Zotero Connector) are extracted with
+trafilatura and emitted as `.md` with a YAML frontmatter header carrying
+the source URL and access date — install `oikb[zotero,web]` to enable
+them. Without the `[web]` extra, HTML attachments are skipped.
+
 Options:
 
 | Variable | Description |
@@ -219,6 +225,8 @@ Options:
 | `ZOTERO_UNFILED_DIR` | Directory for root library items, default `_unfiled` |
 | `ZOTERO_WEBDAV_URL` | WebDAV Zotero storage base; fetches `<attachment-key>.zip` on Zotero file 404 |
 | `ZOTERO_WEBDAV_USER` / `ZOTERO_WEBDAV_PASSWORD` | WebDAV credentials |
+| `ZOTERO_SKIP_HTML` | Skip HTML snapshot attachments entirely (PDFs only) |
+| `ZOTERO_HTML_MAX_BYTES` | Max unwrapped HTML size, default `26214400` (25 MiB) |
 
 ## Filters
 
