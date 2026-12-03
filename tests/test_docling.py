@@ -167,6 +167,38 @@ def test_load_settings_params_fingerprint_shifts_on_real_change():
     assert a.params_fingerprint != b.params_fingerprint
 
 
+def test_load_settings_params_fingerprint_ignores_headers():
+    """Rotating the vision bearer must not re-ingest every file — also when
+    the config arrives JSON-encoded as a string (Open WebUI's form-field form)."""
+
+    def settings(bearer, model="gpt-6-luna"):
+        engine = {
+            "engine_type": "api_openai",
+            "headers": {"Authorization": f"Bearer {bearer}"},
+            "params": {"model": model},
+        }
+        params = {
+            "do_ocr": True,
+            "picture_description_custom_config": json.dumps({"engine_options": engine}),
+            "picture_description_api": {"headers": {"Authorization": f"Bearer {bearer}"}},
+        }
+        return docling.load_settings(
+            _env(
+                {
+                    "OIKB_DOCLING": "true",
+                    "OIKB_DOCLING_URL": "http://docling:5001",
+                    "OIKB_DOCLING_PARAMS": json.dumps(params),
+                }
+            )
+        )
+
+    old, rotated, other_model = settings("sk-old"), settings("sk-new"), settings("sk-old", "gpt-x")
+    assert old.params_fingerprint == rotated.params_fingerprint
+    assert old.params_fingerprint != other_model.params_fingerprint
+    # The bearer still reaches docling; only the fingerprint drops it.
+    assert "sk-new" in rotated.params["picture_description_custom_config"]
+
+
 # ── probe ────────────────────────────────────────────────────────────────────
 
 

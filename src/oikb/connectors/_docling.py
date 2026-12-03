@@ -112,10 +112,31 @@ def load_settings(env_get) -> DoclingSettings | None:
             ) from exc
 
     # Canonical JSON so cosmetic edits don't shift the fingerprint.
-    canonical = json.dumps(params, sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(_without_headers(params), sort_keys=True, separators=(",", ":"))
     fingerprint = hashlib.sha256(canonical.encode()).hexdigest()
 
     return DoclingSettings(url=url.rstrip("/"), params=params, params_fingerprint=fingerprint)
+
+
+def _without_headers(value: Any) -> Any:
+    """`value` minus every "headers" key, at any depth, for the fingerprint.
+
+    Headers carry credentials (the vision endpoint's Authorization bearer)
+    and never change what docling extracts, so a key rotation must not
+    re-ingest the whole library. Nested configs may arrive JSON-encoded as
+    strings (picture_description_custom_config is sent as a form field), so
+    strings that parse to an object are cleaned too.
+    """
+    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+        try:
+            return _without_headers(json.loads(value))
+        except json.JSONDecodeError:
+            return value
+    if isinstance(value, dict):
+        return {k: _without_headers(v) for k, v in value.items() if k != "headers"}
+    if isinstance(value, list):
+        return [_without_headers(v) for v in value]
+    return value
 
 
 def probe(settings: DoclingSettings, timeout: float = 5.0) -> None:
