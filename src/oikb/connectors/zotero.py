@@ -31,6 +31,22 @@ library ID (e.g. ZOTERO_API_KEY_123456). The global var is the fallback:
     ZOTERO_WEBDAV_URL_123456              ZOTERO_WEBDAV_URL
     ZOTERO_WEBDAV_USER_123456             ZOTERO_WEBDAV_USER
     ZOTERO_WEBDAV_PASSWORD_123456         ZOTERO_WEBDAV_PASSWORD
+    OIKB_DOCLING_123456                 OIKB_DOCLING
+    OIKB_DOCLING_URL_123456             OIKB_DOCLING_URL
+    OIKB_DOCLING_PARAMS_123456          OIKB_DOCLING_PARAMS
+
+Docling-based PDF extraction
+----------------------------
+Opt-in: set OIKB_DOCLING=true plus OIKB_DOCLING_URL (and optionally
+OIKB_DOCLING_PARAMS, a JSON object). When on, every PDF attachment is
+sent to docling-serve and the markdown it returns replaces pymupdf's
+plain text. Attachment filenames switch to .md so markdown-aware chunkers
+downstream can take advantage of the preserved tables. Zotero's own
+indexed full text is skipped — the file extension always tells the truth
+about which path produced the content. See docs/docling.md for the
+operational trade-offs. The old Open WebUI names (DOCLING_SERVER_URL,
+DOCLING_PARAMS) are deliberately not read, so a shared env file never
+flips the switch by accident.
 """
 
 from __future__ import annotations
@@ -48,6 +64,7 @@ from typing import Any
 import httpx
 
 from oikb.connectors import BaseConnector, ManifestEntry, SourceFileUnavailable
+from oikb.connectors import _docling
 
 HIERARCHY_SEP = "%%"
 
@@ -74,7 +91,13 @@ class _ZoteroFile:
 
 
 class ZoteroConnector(BaseConnector):
-    """Sync PDF attachments in Zotero collections as extracted .txt files."""
+    """Sync PDF attachments in Zotero collections as extracted text.
+
+    Pymupdf → `.txt` by default. Set OIKB_DOCLING=true to route PDFs
+    through a running docling-serve → `.md` with tables preserved and
+    (if `picture_description_custom_config` is set in
+    OIKB_DOCLING_PARAMS) vision-model descriptions for figures.
+    """
 
     def __init__(
         self,
@@ -125,6 +148,19 @@ class ZoteroConnector(BaseConnector):
         self.webdav_password = _zotero_env("ZOTERO_WEBDAV_PASSWORD", library_id)
         self._files: dict[tuple[str, str], _ZoteroFile] = {}
         self._text_cache: dict[str, str] = {}
+        self._pdf_cache: dict[str, bytes] = {}
+        # Docling: validated at __init__ (connector build time) so a bad
+        # setting fails here, not on the first attachment. In `oikb daemon`
+        # mode the connector is built lazily for the first scheduled sync,
+        # so the error lands in the sync-error log rather than aborting
+        # the process at boot; in `oikb sync` one-shot mode it aborts the
+        # command. load_settings returns None when OIKB_DOCLING is
+        # unset/false — the normal, pymupdf path.
+        self._docling = _docling.load_settings(
+            lambda key: _zotero_env(key, library_id)
+        )
+        if self._docling is not None:
+            _docling.probe(self._docling)
 
     def build_manifest(self) -> list[ManifestEntry]:
         collections = self._zot.everything(self._zot.collections())
@@ -217,7 +253,11 @@ class ZoteroConnector(BaseConnector):
         for index, attachment in enumerate(attachments):
             filename = self._unique_filename(
                 path,
-                self._filename(data.get("title", "Untitled"), index),
+                self._filename(
+                    data.get("title", "Untitled"),
+                    index,
+                    use_docling=self._docling is not None,
+                ),
             )
             annotations = parent_annotations
             if self.include_annotations:
@@ -281,11 +321,14 @@ class ZoteroConnector(BaseConnector):
         )
 
     @staticmethod
-    def _filename(title: str, index: int) -> str:
+    def _filename(title: str, index: int, use_docling: bool = False) -> str:
         name = re.sub(r"<[^>]+>", "", title)
         name = re.sub(r'[<>:"/\\|?*]', "_", name).strip() or "Untitled"
         suffix = f"_{index + 1}" if index else ""
-        return f"{name[:180]}{suffix}.txt"
+        # .md iff docling actually produced the bytes — downstream chunkers
+        # can rely on the extension matching the content.
+        ext = "md" if use_docling else "txt"
+        return f"{name[:180]}{suffix}.{ext}"
 
     def _unique_filename(self, path: str, filename: str) -> str:
         if (path, filename) not in self._files:
@@ -299,6 +342,15 @@ class ZoteroConnector(BaseConnector):
     def _checksum(self, file: _ZoteroFile) -> str:
         if self.checksum_mode == "content":
             try:
+                if self._docling is not None:
+                    # Hash the PDF bytes + the params fingerprint, not the
+                    # markdown docling produces. Transient docling failures
+                    # give no bytes, but _checksum isn't called in that case
+                    # (the prior KB entry is reused on SourceFileUnavailable
+                    # below). Tweaks to vision model / OCR params re-ingest
+                    # once, then stay stable.
+                    pdf_bytes = self._pdf_bytes(file.attachment["key"])
+                    return _docling.item_checksum(self._docling, pdf_bytes)
                 return hashlib.sha256(self._file_text(file).encode()).hexdigest()
             except SourceFileUnavailable:
                 pass
@@ -307,7 +359,13 @@ class ZoteroConnector(BaseConnector):
             f"{item.get('key')}:{item.get('version', item.get('data', {}).get('version', 0))}"
             for item in [file.item, file.attachment, *file.notes, *file.annotations]
         ]
-        raw = ":".join([self.checksum_mode, *parts])
+        bits = [self.checksum_mode, *parts]
+        if self._docling is not None:
+            # Also fold the fingerprint into version mode, so a params change
+            # (e.g. toggling picture_description_custom_config on) triggers a
+            # re-ingest even though no Zotero version shifted.
+            bits.append(f"docling:{self._docling.params_fingerprint}")
+        raw = ":".join(bits)
         return hashlib.sha256(raw.encode()).hexdigest()
 
     def _file_text(self, file: _ZoteroFile) -> str:
@@ -351,6 +409,17 @@ class ZoteroConnector(BaseConnector):
         if attachment_key in self._text_cache:
             return self._text_cache[attachment_key]
 
+        if self._docling is not None:
+            # Docling-on: every PDF goes through docling, Zotero's own
+            # indexed text is deliberately not consulted so the .md
+            # extension stays honest (`.md` on disk ⇔ docling produced it).
+            pdf_bytes = self._pdf_bytes(attachment_key)
+            md = _docling.extract(
+                self._docling, f"{attachment_key}.pdf", pdf_bytes
+            )
+            self._text_cache[attachment_key] = md
+            return md
+
         try:
             text = self._zot.fulltext_item(attachment_key).get("content", "")
             if text:
@@ -359,6 +428,12 @@ class ZoteroConnector(BaseConnector):
         except Exception:
             pass
 
+        pdf_bytes = self._pdf_bytes(attachment_key)
+        return self._extract_pdf_text(attachment_key, pdf_bytes)
+
+    def _pdf_bytes(self, attachment_key: str) -> bytes:
+        if attachment_key in self._pdf_cache:
+            return self._pdf_cache[attachment_key]
         try:
             pdf_bytes = self._zot.file(attachment_key)
         except Exception as exc:
@@ -370,8 +445,8 @@ class ZoteroConnector(BaseConnector):
                     f"Zotero has no downloadable file for attachment {attachment_key}"
                 ) from exc
             pdf_bytes = self._webdav_file(attachment_key)
-
-        return self._extract_pdf_text(attachment_key, pdf_bytes)
+        self._pdf_cache[attachment_key] = pdf_bytes
+        return pdf_bytes
 
     def _extract_pdf_text(self, attachment_key: str, pdf_bytes: bytes) -> str:
         try:
