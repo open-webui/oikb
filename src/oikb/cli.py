@@ -275,6 +275,16 @@ def _resolve_connector(
         parsed = parse_outline_source(source)
         return OutlineConnector(collection=parsed.get("collection"))
 
+    if source.startswith("craft:"):
+        from oikb.connectors.craft import CraftConnector, parse_craft_source
+        parsed = parse_craft_source(source)
+        return CraftConnector(
+            api_url=auth.get("api_url"),
+            api_key=auth.get("api_key"),
+            folder=parsed["folder"],
+            location=parsed["location"],
+        )
+
     if source.startswith("gsites:"):
         from oikb.connectors.google_sites import GoogleSitesConnector, parse_gsites_source
         parsed = parse_gsites_source(source)
@@ -447,7 +457,7 @@ def _parse_auth_option(pairs: tuple[str, ...]) -> dict[str, str]:
     "--include-source-header",
     is_flag=True,
     help="Start each synced text file with a link to the original page and its last edit date "
-    "(Confluence, Notion, Jira). In .oikb.yaml mode it turns the header on for every entry.",
+    "(Confluence, Notion, Jira, Craft). In .oikb.yaml mode it turns the header on for every entry.",
 )
 @click.option(
     "--auth",
@@ -623,7 +633,7 @@ def sync(
     "--include-source-header",
     is_flag=True,
     help="Start each synced text file with a link to the original page and its last edit date "
-    "(Confluence, Notion, Jira).",
+    "(Confluence, Notion, Jira, Craft).",
 )
 @click.option(
     "--auth",

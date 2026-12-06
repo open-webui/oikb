@@ -1,6 +1,6 @@
 # 📚 oikb
 
-Keep your [Open WebUI](https://github.com/open-webui/open-webui) Knowledge Bases in sync. Point it at a local directory, a GitHub or Gitea repo, a Confluence space, an S3 bucket, Zotero, or any of 48 supported sources. Only new and modified files are uploaded via incremental source-checksum diffing.
+Keep your [Open WebUI](https://github.com/open-webui/open-webui) Knowledge Bases in sync. Point it at a local directory, a GitHub or Gitea repo, a Confluence space, an S3 bucket, Zotero, or any of 49 supported sources. Only new and modified files are uploaded via incremental source-checksum diffing.
 
 > [!IMPORTANT]
 > Requires **Open WebUI 0.9.6+**
@@ -137,13 +137,13 @@ services:
       start_period: 15s
 ```
 
-## 48 Connectors
+## 49 Connectors
 
 | Category | Sources |
 |---|---|
 | **Code Repos** | GitHub, GitLab, Gitea, Bitbucket |
 | **Cloud Storage** | S3, GCS, Azure Blob, Dropbox, R2, Google Drive, SharePoint, Nextcloud, Egnyte, Oracle Cloud |
-| **Wikis & KBs** | Confluence, Notion, BookStack, Discourse, GitBook, Guru, Outline, Slab, Document360, DokuWiki, Google Sites |
+| **Wikis & KBs** | Confluence, Notion, Craft, BookStack, Discourse, GitBook, Guru, Outline, Slab, Document360, DokuWiki, Google Sites |
 | **Ticketing** | Jira, Linear, Zendesk, Freshdesk, Zammad, Asana, ClickUp, Airtable, ServiceNow, ProductBoard |
 | **Messaging** | Slack, Discord, Microsoft Teams, Gmail, Zulip |
 | **Meetings** | Gong, Fireflies |
@@ -162,6 +162,22 @@ oikb sync "zotero:Research%%Machine Learning" --kb-id your-kb-id
 ```
 
 Some connectors need an optional extra: `pip install oikb[gdrive]`, `pip install oikb[s3]`, `pip install oikb[zotero]`, or `pip install oikb[all]` for everything.
+
+### Craft
+
+Sync documents from a Craft space (no extra dependency):
+
+```bash
+export CRAFT_API_URL=https://connect.craft.do/links/your-link/api/v1
+export CRAFT_API_KEY=your-key   # Optional for Public connections
+
+oikb sync craft: --kb-id your-kb-id
+oikb sync 'craft:?folder=Recipes' --kb-id your-kb-id
+```
+
+Create an API connection in Craft with All Documents scope and read-only
+permission. Trash and templates are left out. See the [Craft guide](docs/guide.md#craft)
+for folders, daily notes, and rate limits.
 
 ### Gitea
 
