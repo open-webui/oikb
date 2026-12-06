@@ -278,12 +278,7 @@ def _resolve_connector(
     if source.startswith("craft:"):
         from oikb.connectors.craft import CraftConnector, parse_craft_source
         parsed = parse_craft_source(source)
-        return CraftConnector(
-            api_url=auth.get("api_url"),
-            api_key=auth.get("api_key"),
-            folder=parsed["folder"],
-            location=parsed["location"],
-        )
+        return CraftConnector(folder=parsed["folder"], location=parsed["location"], **auth)
 
     if source.startswith("gsites:"):
         from oikb.connectors.google_sites import GoogleSitesConnector, parse_gsites_source

@@ -666,8 +666,19 @@ By default every document syncs except those in the trash and templates. Each
 document becomes `<folder>/<subfolder>/<title>_<id>.md` as markdown with the
 title as a heading. Unsorted documents sit at the root and daily notes under
 `Daily Notes/`. A sync only downloads documents whose last-modified time
-changed. Craft allows 100 API requests a minute per space; oikb waits and
-retries when it hits the limit.
+changed. Error messages name only the endpoint, never the API URL.
+
+`?folder=` and `?location=` paths are relative to that folder or location, so
+`craft:?location=daily_notes` puts daily notes at the root rather than under
+`Daily Notes/`. Switching a source between forms moves its files, which
+re-uploads them. With `include-source-header`, the source link is a
+`craftdocs://` link that opens the document in the Craft app.
+
+Craft allows 100 API requests a minute per space, shared with any other API or
+MCP clients of the space. oikb paces its requests to stay under that, and when
+Craft still answers 429 it waits for the limit window (honouring `Retry-After`)
+before retrying. A first sync of a large space therefore takes about 0.6
+seconds per document.
 
 ```yaml
 sources:
