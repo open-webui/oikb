@@ -28,6 +28,7 @@ A complete guide to syncing content into Open WebUI Knowledge Bases.
   - [SharePoint](#sharepoint)
   - [Nextcloud](#nextcloud)
   - [Zammad](#zammad)
+  - [Craft](#craft)
   - [All Connectors](#all-connectors)
 - [Filtering](#filtering)
   - [Include / Exclude Globs](#include--exclude-globs)
@@ -228,7 +229,7 @@ Per-entry values override defaults. Nested dicts (filter, notify) are deep-merge
 
 ### Source Links in Synced Text
 
-With `include-source-header`, synced Confluence, Notion and Jira text files start with a link to the original page and its last edit date:
+With `include-source-header`, synced Confluence, Notion, Jira and Craft text files start with a link to the original page and its last edit date:
 
 ```text
 Source: https://example.atlassian.net/wiki/pages/viewpage.action?pageId=123456
@@ -683,6 +684,59 @@ sources:
       token: ${ZAMMAD_TOKEN}
 ```
 
+### Craft
+
+Sync documents from a Craft space:
+
+```bash
+export CRAFT_API_URL=https://connect.craft.do/links/your-link/api/v1
+export CRAFT_API_KEY=your-key
+
+oikb sync craft: --kb-id your-kb-id
+oikb sync 'craft:?folder=Recipes' --kb-id your-kb-id
+oikb sync 'craft:?location=daily_notes' --kb-id your-journal-kb-id
+```
+
+In Craft, create an API connection with **All Documents** scope and **Read
+only** permission, and copy its API URL. For a connection in API Key access
+mode, also create a key.
+
+| Setting | Description |
+|---|---|
+| `auth.api_url` / `CRAFT_API_URL` | The connection's API URL. Treat it as a secret: it identifies your space. |
+| `auth.api_key` / `CRAFT_API_KEY` | API key; not needed for a connection in Public access mode. |
+| `?folder=` | Only sync this folder and its subfolders, by name or id. |
+| `?location=` | Only sync `unsorted`, `daily_notes` or `templates`. |
+
+By default every document syncs except those in the trash and templates. Each
+document becomes `<folder>/<subfolder>/<title>_<id>.md` as markdown with the
+title as a heading. Unsorted documents sit at the root and daily notes under
+`Daily Notes/`. A sync only downloads documents whose last-modified time
+changed. Error messages name only the endpoint, never the API URL.
+
+`?folder=` and `?location=` paths are relative to that folder or location, so
+`craft:?location=daily_notes` puts daily notes at the root rather than under
+`Daily Notes/`. Switching a source between forms moves its files, which
+re-uploads them. With `include-source-header`, the source link is a
+`craftdocs://` link that opens the document in the Craft app.
+
+Craft allows 100 API requests a minute per space, shared with any other API or
+MCP clients of the space. oikb paces its requests to stay under that, and when
+Craft still answers 429 it waits for the limit window (honouring `Retry-After`)
+before retrying. A first sync of a large space therefore takes about 0.6
+seconds per document.
+
+```yaml
+sources:
+  - name: craft
+    source: craft:
+    kb-id: your-kb-id
+    include-source-header: true
+    auth:
+      api_url: ${CRAFT_API_URL}
+      api_key: ${CRAFT_API_KEY}
+```
+
 ### Zotero
 
 Sync PDF attachment text from Zotero collections into KB directories. A bare
@@ -716,13 +770,13 @@ Optional settings:
 
 ### All Connectors
 
-48 connectors available. See the full list:
+49 connectors available. See the full list:
 
 | Category | Sources |
 |---|---|
 | **Git** | GitHub, GitLab, Gitea, Bitbucket |
 | **Cloud Storage** | S3, GCS, Azure Blob, Dropbox, R2, Google Drive, SharePoint, Nextcloud, Egnyte, Oracle Cloud |
-| **Wikis & KBs** | Confluence, Notion, BookStack, Discourse, GitBook, Guru, Outline, Slab, Document360, DokuWiki, Google Sites |
+| **Wikis & KBs** | Confluence, Notion, Craft, BookStack, Discourse, GitBook, Guru, Outline, Slab, Document360, DokuWiki, Google Sites |
 | **Ticketing** | Jira, Linear, Zendesk, Freshdesk, Zammad, Asana, ClickUp, Airtable, ServiceNow, ProductBoard |
 | **Messaging** | Slack, Discord, Microsoft Teams, Gmail, Zulip |
 | **Meetings** | Gong, Fireflies |
