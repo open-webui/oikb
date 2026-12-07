@@ -97,14 +97,27 @@ class CraftConnector(BaseConnector):
         if "://" not in raw_url:
             raw_url = f"https://{raw_url}"
         raw_url = raw_url.rstrip("/")
-        parsed_url = urlsplit(raw_url)
+        url_error = "Invalid Craft API URL. Expected a full URL such as https://connect.craft.do/..."
+        try:
+            parsed_url = urlsplit(raw_url)
+            port = parsed_url.port
+            http_host = httpx.URL(raw_url).host
+        except (ValueError, httpx.InvalidURL):
+            raise ValueError(url_error) from None
         if (
             parsed_url.scheme not in {"http", "https"}
             or not parsed_url.hostname
-            or parsed_url.query
-            or parsed_url.fragment
+            or not http_host
+            or port == 0
+            or parsed_url.netloc.endswith(":")
+            or parsed_url.username is not None
+            or parsed_url.password is not None
+            or any(c.isspace() for c in raw_url)
+            or "\\" in raw_url
+            or "?" in raw_url
+            or "#" in raw_url
         ):
-            raise ValueError("Invalid Craft API URL. Expected a full URL such as https://connect.craft.do/...")
+            raise ValueError(url_error)
 
         if folder is not None:
             folder = folder.strip()
