@@ -15,8 +15,14 @@ from oikb.connectors import BaseConnector, ManifestEntry
 class ZulipConnector(BaseConnector):
     """Sync messages from a Zulip stream, one file per day."""
 
-    def __init__(self, stream: str | None = None, token: str | None = None, base_url: str | None = None):
-        self._email = os.environ.get("ZULIP_EMAIL", "")
+    def __init__(
+        self,
+        stream: str | None = None,
+        token: str | None = None,
+        base_url: str | None = None,
+        email: str | None = None,
+    ):
+        self._email = email or os.environ.get("ZULIP_EMAIL", "")
         self._key = token or os.environ.get("ZULIP_KEY", "")
         self._base = base_url or os.environ.get("ZULIP_URL", "")
         if not self._email or not self._key or not self._base:

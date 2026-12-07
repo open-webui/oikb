@@ -25,6 +25,11 @@ class S3Connector(BaseConnector):
         bucket: str,
         prefix: str | None = None,
         region: str | None = None,
+        access_key_id: str | None = None,
+        secret_access_key: str | None = None,
+        session_token: str | None = None,
+        endpoint_url: str | None = None,
+        profile: str | None = None,
     ):
         try:
             import boto3
@@ -36,11 +41,22 @@ class S3Connector(BaseConnector):
         self.bucket = bucket
         self.prefix = prefix.strip("/") + "/" if prefix else ""
 
-        session_kwargs: dict[str, Any] = {}
+        client_kwargs: dict[str, Any] = {}
         if region:
-            session_kwargs["region_name"] = region
+            client_kwargs["region_name"] = region
+        if access_key_id:
+            client_kwargs["aws_access_key_id"] = access_key_id
+        if secret_access_key:
+            client_kwargs["aws_secret_access_key"] = secret_access_key
+        if session_token:
+            client_kwargs["aws_session_token"] = session_token
+        if endpoint_url:
+            client_kwargs["endpoint_url"] = endpoint_url
 
-        self._s3 = boto3.client("s3", **session_kwargs)
+        if profile:
+            self._s3 = boto3.Session(profile_name=profile).client("s3", **client_kwargs)
+        else:
+            self._s3 = boto3.client("s3", **client_kwargs)
 
     def build_manifest(self) -> list[ManifestEntry]:
         """List objects in the bucket/prefix and build a manifest.

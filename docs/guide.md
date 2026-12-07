@@ -16,6 +16,7 @@ A complete guide to syncing content into Open WebUI Knowledge Bases.
   - [Global Defaults](#global-defaults)
   - [Source Links in Synced Text](#source-links-in-synced-text)
   - [Environment Variable Interpolation](#environment-variable-interpolation)
+  - [Per-Source Credentials](#per-source-credentials)
 - [Sources](#sources)
   - [Local Directories](#local-directories)
   - [GitHub](#github)
@@ -263,6 +264,51 @@ sources:
 ```
 
 This enables GitOps workflows where `.oikb.yaml` is committed to the repo but secrets come from the runtime environment.
+
+### Per-Source Credentials
+
+Every connector that uses credentials accepts an `auth:` block in `.oikb.yaml` (or repeated `--auth key=value` flags on the CLI), so two sources of the same connector type can use different accounts or service accounts. Any field omitted from `auth:` falls back to its environment variable or default SDK config file.
+
+```yaml
+sources:
+  - name: team-a-drive
+    source: gdrive:FOLDER_A
+    kb-id: kb-a
+    auth:
+      service_account_file: /secrets/team-a.json
+
+  - name: team-b-drive
+    source: gdrive:FOLDER_B
+    kb-id: kb-b
+    auth:
+      service_account_file: /secrets/team-b.json
+```
+
+Single-token connectors take `token` (and `base_url` for self-hosted services). Multi-field and cloud storage connectors accept these keys:
+
+| Connector | `auth:` keys |
+|---|---|
+| **S3** | `access_key_id`, `secret_access_key`, `session_token`, `endpoint_url`, `region`, `profile` |
+| **GCS / Google Drive / Gmail** | `service_account_file` |
+| **Azure Blob** | `connection_string` |
+| **Cloudflare R2** | `account_id`, `access_key_id`, `secret_access_key` |
+| **Oracle Cloud Storage** | `namespace`, `config_file`, `profile` |
+| **SharePoint** | `tenant_id`, `client_id`, `client_secret`, `certificate_path`, `certificate_password`, `cloud` |
+| **Teams** | `tenant_id`, `client_id`, `client_secret` |
+| **Confluence** | `base_url`, `user`, `token`, `api_version` |
+| **Jira / Guru** | `base_url` (Jira), `user`, `token` |
+| **Bitbucket** | `token`, `user`, `app_password` |
+| **BookStack** | `base_url`, `token_id`, `token_secret` |
+| **Discourse** | `base_url`, `api_key`, `username` |
+| **Nextcloud / DokuWiki** | `base_url`, `user`, `password` |
+| **ServiceNow** | `instance`, `user`, `password` |
+| **Salesforce** | `instance_url`, `token` |
+| **Freshdesk / Egnyte** | `domain`, `token` |
+| **Zendesk** | `subdomain`, `user`, `token` |
+| **Slab** | `org`, `token` |
+| **Gong** | `access_key`, `secret` |
+| **Zulip** | `base_url`, `email`, `token` |
+| **Zotero** | `library_id`, `library_type`, `api_key`, `webdav_url`, `webdav_user`, `webdav_password` |
 
 ---
 

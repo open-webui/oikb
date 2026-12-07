@@ -82,6 +82,9 @@ class ZoteroConnector(BaseConnector):
         library_id: str | None = None,
         library_type: str | None = None,
         api_key: str | None = None,
+        webdav_url: str | None = None,
+        webdav_user: str | None = None,
+        webdav_password: str | None = None,
     ):
         try:
             from pyzotero import zotero
@@ -120,9 +123,9 @@ class ZoteroConnector(BaseConnector):
             if part.strip().strip("/")
         ]
         self.unfiled_dir = _zotero_env("ZOTERO_UNFILED_DIR", library_id, "_unfiled").strip("/")
-        self.webdav_url = _zotero_env("ZOTERO_WEBDAV_URL", library_id).rstrip("/")
-        self.webdav_user = _zotero_env("ZOTERO_WEBDAV_USER", library_id)
-        self.webdav_password = _zotero_env("ZOTERO_WEBDAV_PASSWORD", library_id)
+        self.webdav_url = (webdav_url or _zotero_env("ZOTERO_WEBDAV_URL", library_id)).rstrip("/")
+        self.webdav_user = webdav_user or _zotero_env("ZOTERO_WEBDAV_USER", library_id)
+        self.webdav_password = webdav_password or _zotero_env("ZOTERO_WEBDAV_PASSWORD", library_id)
         self._files: dict[tuple[str, str], _ZoteroFile] = {}
         self._text_cache: dict[str, str] = {}
 

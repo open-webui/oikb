@@ -14,7 +14,14 @@ from oikb.connectors.s3 import S3Connector
 class R2Connector(S3Connector):
     """Sync files from Cloudflare R2 (S3-compatible)."""
 
-    def __init__(self, bucket: str, prefix: str | None = None, account_id: str | None = None):
+    def __init__(
+        self,
+        bucket: str,
+        prefix: str | None = None,
+        account_id: str | None = None,
+        access_key_id: str | None = None,
+        secret_access_key: str | None = None,
+    ):
         try:
             import boto3
         except ImportError:
@@ -24,8 +31,8 @@ class R2Connector(S3Connector):
         self.prefix = prefix.strip("/") + "/" if prefix else ""
 
         aid = account_id or os.environ.get("R2_ACCOUNT_ID", "")
-        key_id = os.environ.get("R2_ACCESS_KEY_ID", "")
-        secret = os.environ.get("R2_SECRET_ACCESS_KEY", "")
+        key_id = access_key_id or os.environ.get("R2_ACCESS_KEY_ID", "")
+        secret = secret_access_key or os.environ.get("R2_SECRET_ACCESS_KEY", "")
 
         self._s3 = boto3.client(
             "s3",

@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections import Counter
-from dataclasses import replace
 from typing import Any
 
 from oikb.connectors import BaseConnector, ManifestEntry
@@ -67,28 +65,11 @@ class GDriveConnector(BaseConnector):
             scopes=["https://www.googleapis.com/auth/drive.readonly"],
         )
         self._service = build("drive", "v3", credentials=creds)
-        self._cache: dict[tuple[str, str], tuple[str, str]] = {}
 
     def build_manifest(self) -> list[ManifestEntry]:
         """List all files in the folder recursively."""
-        raw_entries: list[tuple[str, str, ManifestEntry]] = []
-        self._walk_folder(self.folder_id, "", raw_entries)
-        counts = Counter((entry.path, entry.filename) for _, _, entry in raw_entries)
-        reserved = set(counts)
-        self._cache = {}
         entries: list[ManifestEntry] = []
-        for file_id, mime, entry in raw_entries:
-            key = (entry.path, entry.filename)
-            if counts[key] > 1:
-                stem, ext = os.path.splitext(entry.filename)
-                stem = f"{stem}_{file_id}"
-                while (entry.path, f"{stem}{ext}") in reserved:
-                    stem += "_"
-                entry = replace(entry, filename=f"{stem}{ext}")
-                key = (entry.path, entry.filename)
-                reserved.add(key)
-            self._cache[key] = (file_id, mime)
-            entries.append(entry)
+        self._walk_folder(self.folder_id, "", entries)
         entries.sort(key=lambda e: e.display_path)
         return entries
 
@@ -96,7 +77,7 @@ class GDriveConnector(BaseConnector):
         self,
         folder_id: str,
         relative_prefix: str,
-        raw_entries: list[tuple[str, str, ManifestEntry]],
+        entries: list[ManifestEntry],
     ) -> None:
         """Recursively list files in a Drive folder."""
         page_token = None
@@ -123,13 +104,12 @@ class GDriveConnector(BaseConnector):
 
                 if mime == "application/vnd.google-apps.folder":
                     # Recurse into subfolders.
-                    folder_name = item["name"].replace("/", "_")
-                    sub_prefix = f"{relative_prefix}/{folder_name}" if relative_prefix else folder_name
-                    self._walk_folder(item["id"], sub_prefix, raw_entries)
+                    sub_prefix = f"{relative_prefix}/{item['name']}" if relative_prefix else item["name"]
+                    self._walk_folder(item["id"], sub_prefix, entries)
                     continue
 
                 # Determine filename (add extension for exported types).
-                filename = item["name"].replace("/", "_")
+                filename = item["name"]
                 if mime in _EXPORT_MIMES:
                     _, ext = _EXPORT_MIMES[mime]
                     if not filename.endswith(ext):
@@ -140,16 +120,12 @@ class GDriveConnector(BaseConnector):
                     item.get("modifiedTime", "").encode()
                 ).hexdigest()[:16]
 
-                raw_entries.append(
-                    (
-                        item["id"],
-                        mime,
-                        ManifestEntry(
-                            filename=filename,
-                            path=relative_prefix,
-                            checksum=checksum,
-                            size=int(item.get("size", 0)),
-                        ),
+                entries.append(
+                    ManifestEntry(
+                        filename=filename,
+                        path=relative_prefix,
+                        checksum=checksum,
+                        size=int(item.get("size", 0)),
                     )
                 )
 
@@ -159,10 +135,18 @@ class GDriveConnector(BaseConnector):
 
     def read_file(self, path: str, filename: str) -> bytes:
         """Download or export a file from Drive."""
-        cached = self._cache.get((path, filename))
-        if not cached:
+        # Find the file by walking to it.
+        file_id = self._find_file(path, filename)
+        if not file_id:
             raise FileNotFoundError(f"File not found in Drive: {path}/{filename}")
-        file_id, mime = cached
+
+        # Check if it needs export.
+        meta = (
+            self._service.files()
+            .get(fileId=file_id, fields="mimeType", supportsAllDrives=True)
+            .execute()
+        )
+        mime = meta["mimeType"]
 
         if mime in _EXPORT_MIMES:
             export_mime, _ = _EXPORT_MIMES[mime]
@@ -177,6 +161,53 @@ class GDriveConnector(BaseConnector):
             .get_media(fileId=file_id, supportsAllDrives=True)
             .execute()
         )
+
+    def _find_file(self, path: str, filename: str) -> str | None:
+        """Find a file ID by navigating the folder path."""
+        # Strip export extension for Google Docs lookup.
+        search_name = filename
+        for _, ext in _EXPORT_MIMES.values():
+            if filename.endswith(ext):
+                search_name = filename[: -len(ext)]
+                break
+
+        current_folder = self.folder_id
+
+        # Navigate to the target directory.
+        if path:
+            for segment in path.split("/"):
+                resp = (
+                    self._service.files()
+                    .list(
+                        q=f"'{current_folder}' in parents and name = '{_escape_query_value(segment)}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+                        fields="files(id)",
+                        supportsAllDrives=True,
+                        includeItemsFromAllDrives=True,
+                    )
+                    .execute()
+                )
+                files = resp.get("files", [])
+                if not files:
+                    return None
+                current_folder = files[0]["id"]
+
+        # Find the file.
+        resp = (
+            self._service.files()
+            .list(
+                q=f"'{current_folder}' in parents and name = '{_escape_query_value(search_name)}' and trashed = false",
+                fields="files(id)",
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
+            )
+            .execute()
+        )
+        files = resp.get("files", [])
+        return files[0]["id"] if files else None
+
+
+def _escape_query_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
 def parse_gdrive_source(source: str) -> dict[str, str | None]:

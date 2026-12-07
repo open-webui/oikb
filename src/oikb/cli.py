@@ -44,6 +44,15 @@ def _make_client(url: str | None, token: str | None):
     )
 
 
+def _with_auth(parsed_defaults: dict[str, Any], auth: dict[str, Any]) -> dict[str, Any]:
+    """Merge parsed source defaults with per-source auth overrides."""
+    merged = {key: value for key, value in parsed_defaults.items() if value is not None}
+    for key, value in auth.items():
+        if value or key not in merged:
+            merged[key] = value
+    return merged
+
+
 def _resolve_connector(
     source: str,
     branch: str | None = None,
@@ -61,7 +70,9 @@ def _resolve_connector(
     vars when a key is missing, same as today). An unsupported key
     surfaces as a normal TypeError naming the bad field.
     """
-    auth = auth or {}
+    auth = {} if auth is None else auth
+    if not isinstance(auth, dict):
+        raise TypeError("Source auth must be a mapping of credential keys and values")
 
     if source.startswith("gitea:"):
         from oikb.connectors.gitea import GiteaConnector, parse_gitea_source
@@ -89,49 +100,46 @@ def _resolve_connector(
     if source.startswith("s3://"):
         from oikb.connectors.s3 import S3Connector, parse_s3_source
         parsed = parse_s3_source(source)
-        return S3Connector(bucket=parsed["bucket"], prefix=path or parsed.get("prefix"))
+        return S3Connector(bucket=parsed["bucket"], prefix=path or parsed.get("prefix"), **auth)
 
     if source.startswith("gs://"):
         from oikb.connectors.gcs import GCSConnector, parse_gcs_source
         parsed = parse_gcs_source(source)
-        return GCSConnector(bucket=parsed["bucket"], prefix=path or parsed.get("prefix"))
+        return GCSConnector(bucket=parsed["bucket"], prefix=path or parsed.get("prefix"), **auth)
 
     if source.startswith("az://"):
         from oikb.connectors.azure_blob import AzureBlobConnector, parse_azure_source
         parsed = parse_azure_source(source)
-        return AzureBlobConnector(container=parsed["container"], prefix=path or parsed.get("prefix"))
+        return AzureBlobConnector(container=parsed["container"], prefix=path or parsed.get("prefix"), **auth)
 
     if source.startswith("dropbox:"):
         from oikb.connectors.dropbox import DropboxConnector, parse_dropbox_source
         parsed = parse_dropbox_source(source)
-        return DropboxConnector(path=parsed["path"])
+        return DropboxConnector(path=parsed["path"], **auth)
 
     if source.startswith("gdrive:"):
         from oikb.connectors.gdrive import GDriveConnector, parse_gdrive_source
         parsed = parse_gdrive_source(source)
-        return GDriveConnector(folder_id=parsed["folder_id"])
+        return GDriveConnector(folder_id=parsed["folder_id"], **auth)
 
     if source.startswith("confluence:"):
         from oikb.connectors.confluence import ConfluenceConnector, parse_confluence_source
         parsed = parse_confluence_source(source)
         return ConfluenceConnector(
             space_key=parsed["space_key"],
-            base_url=auth.get("base_url") or parsed.get("base_url"),
-            user=auth.get("user"),
-            token=auth.get("token"),
-            api_version=auth.get("api_version"),
             structure=parsed.get("structure", "flat"),
+            **_with_auth({"base_url": parsed.get("base_url")}, auth),
         )
 
     if source.startswith("notion:"):
         from oikb.connectors.notion import NotionConnector, parse_notion_source
         parsed = parse_notion_source(source)
-        return NotionConnector(root_id=parsed["root_id"])
+        return NotionConnector(root_id=parsed["root_id"], **auth)
 
     if source.startswith("slack:"):
         from oikb.connectors.slack import SlackConnector, parse_slack_source
         parsed = parse_slack_source(source)
-        return SlackConnector(channel_id=parsed["channel_id"])
+        return SlackConnector(channel_id=parsed["channel_id"], **auth)
 
     if source.startswith("jira:"):
         from oikb.connectors.jira import JiraConnector, parse_jira_source
@@ -144,6 +152,7 @@ def _resolve_connector(
             fmt=parsed.get("format", "markdown"),
             limit=int(parsed["limit"]) if parsed.get("limit") else None,
             comments=parsed.get("comments") == "true",
+            **auth,
         )
 
     if source.startswith("sharepoint:"):
@@ -154,9 +163,11 @@ def _resolve_connector(
     if source.startswith("nextcloud:"):
         from oikb.connectors.nextcloud import NextcloudConnector, parse_nextcloud_source
         parsed = parse_nextcloud_source(source)
-        return NextcloudConnector(root=parsed["root"])
+        return NextcloudConnector(root=parsed["root"], **auth)
 
     if source.startswith("web:"):
+        if auth:
+            raise TypeError("Web connector does not accept auth parameters")
         from oikb.connectors.web import WebConnector, parse_web_source
         parsed = parse_web_source(source)
         return WebConnector(url=parsed["url"])
@@ -169,35 +180,35 @@ def _resolve_connector(
     if source.startswith("discord:"):
         from oikb.connectors.discord import DiscordConnector, parse_discord_source
         parsed = parse_discord_source(source)
-        return DiscordConnector(channel_id=parsed["channel_id"])
+        return DiscordConnector(channel_id=parsed["channel_id"], **auth)
 
     if source.startswith("gmail:"):
         from oikb.connectors.gmail import GmailConnector, parse_gmail_source
         parsed = parse_gmail_source(source)
-        return GmailConnector(user_email=parsed["user_email"], query=parsed.get("query", ""))
+        return GmailConnector(user_email=parsed["user_email"], query=parsed.get("query", ""), **auth)
 
     if source.startswith("teams:"):
         from oikb.connectors.teams import TeamsConnector, parse_teams_source
         parsed = parse_teams_source(source)
-        return TeamsConnector(team_id=parsed["team_id"], channel_id=parsed["channel_id"])
+        return TeamsConnector(team_id=parsed["team_id"], channel_id=parsed["channel_id"], **auth)
 
     if source.startswith("linear:"):
         from oikb.connectors.linear import LinearConnector, parse_linear_source
         parsed = parse_linear_source(source)
-        return LinearConnector(team_key=parsed["team_key"])
+        return LinearConnector(team_key=parsed["team_key"], **auth)
 
     if source.startswith("zendesk:"):
         from oikb.connectors.zendesk import ZendeskConnector, parse_zendesk_source
         parsed = parse_zendesk_source(source)
-        return ZendeskConnector(subdomain=parsed.get("subdomain"))
+        return ZendeskConnector(**_with_auth({"subdomain": parsed.get("subdomain")}, auth))
 
     if source.startswith("hubspot:"):
         from oikb.connectors.hubspot import HubSpotConnector
-        return HubSpotConnector()
+        return HubSpotConnector(**auth)
 
     if source.startswith("salesforce:"):
         from oikb.connectors.salesforce import SalesforceConnector
-        return SalesforceConnector()
+        return SalesforceConnector(**auth)
 
     if source.startswith("bookstack:"):
         from oikb.connectors.bookstack import BookStackConnector, parse_bookstack_source
@@ -209,113 +220,113 @@ def _resolve_connector(
             export_output=parsed["output"],
             export_format=parsed["format"],
             structure=parsed["structure"],
+            **auth,
         )
 
     if source.startswith("discourse:"):
         from oikb.connectors.discourse import DiscourseConnector, parse_discourse_source
         parsed = parse_discourse_source(source)
-        return DiscourseConnector(category=parsed.get("category"))
+        return DiscourseConnector(category=parsed.get("category"), **auth)
 
     if source.startswith("airtable:"):
         from oikb.connectors.airtable import AirtableConnector, parse_airtable_source
         parsed = parse_airtable_source(source)
-        return AirtableConnector(base_id=parsed["base_id"], table_name=parsed.get("table_name", "Table 1"))
+        return AirtableConnector(base_id=parsed["base_id"], table_name=parsed.get("table_name", "Table 1"), **auth)
 
     if source.startswith("freshdesk:"):
         from oikb.connectors.freshdesk import FreshdeskConnector, parse_freshdesk_source
         parsed = parse_freshdesk_source(source)
-        return FreshdeskConnector(domain=parsed.get("domain"))
+        return FreshdeskConnector(**_with_auth({"domain": parsed.get("domain")}, auth))
 
     if source.startswith("zammad:"):
         from oikb.connectors.zammad import ZammadConnector, parse_zammad_source
         parsed = parse_zammad_source(source)
         return ZammadConnector(
-            base_url=auth.get("base_url") or parsed["base_url"],
-            token=auth.get("token"),
             states=parsed["states"],
+            **_with_auth({"base_url": parsed.get("base_url")}, auth),
         )
 
     if source.startswith("asana:"):
         from oikb.connectors.asana import AsanaConnector, parse_asana_source
         parsed = parse_asana_source(source)
-        return AsanaConnector(project_id=parsed["project_id"])
+        return AsanaConnector(project_id=parsed["project_id"], **auth)
 
     if source.startswith("clickup:"):
         from oikb.connectors.clickup import ClickUpConnector, parse_clickup_source
         parsed = parse_clickup_source(source)
-        return ClickUpConnector(space_id=parsed["space_id"])
+        return ClickUpConnector(space_id=parsed["space_id"], **auth)
 
     if source.startswith("gitbook:"):
         from oikb.connectors.gitbook import GitBookConnector, parse_gitbook_source
         parsed = parse_gitbook_source(source)
-        return GitBookConnector(space_id=parsed["space_id"])
+        return GitBookConnector(space_id=parsed["space_id"], **auth)
 
     if source.startswith("guru:"):
         from oikb.connectors.guru import GuruConnector, parse_guru_source
         parsed = parse_guru_source(source)
-        return GuruConnector(collection=parsed.get("collection"))
+        return GuruConnector(collection=parsed.get("collection"), **auth)
 
     if source.startswith("r2://"):
         from oikb.connectors.r2 import R2Connector, parse_r2_source
         parsed = parse_r2_source(source)
-        return R2Connector(bucket=parsed["bucket"], prefix=parsed.get("prefix"))
+        return R2Connector(bucket=parsed["bucket"], prefix=parsed.get("prefix"), **auth)
 
     if source.startswith("document360:"):
         from oikb.connectors.document360 import Document360Connector, parse_document360_source
         parsed = parse_document360_source(source)
-        return Document360Connector(project_id=parsed["project_id"])
+        return Document360Connector(project_id=parsed["project_id"], **auth)
 
     if source.startswith("slab:"):
         from oikb.connectors.slab import SlabConnector, parse_slab_source
         parsed = parse_slab_source(source)
-        return SlabConnector(org=parsed.get("org"))
+        return SlabConnector(**_with_auth({"org": parsed.get("org")}, auth))
 
     if source.startswith("outline:"):
         from oikb.connectors.outline import OutlineConnector, parse_outline_source
         parsed = parse_outline_source(source)
-        return OutlineConnector(collection=parsed.get("collection"))
+        return OutlineConnector(collection=parsed.get("collection"), **auth)
 
     if source.startswith("gsites:"):
         from oikb.connectors.google_sites import GoogleSitesConnector, parse_gsites_source
         parsed = parse_gsites_source(source)
-        return GoogleSitesConnector(site_id=parsed["site_id"])
+        return GoogleSitesConnector(site_id=parsed["site_id"], **auth)
 
     if source.startswith("egnyte:"):
         from oikb.connectors.egnyte import EgnyteConnector, parse_egnyte_source
         parsed = parse_egnyte_source(source)
-        return EgnyteConnector(path=parsed.get("path", "/"))
+        return EgnyteConnector(path=parsed.get("path", "/"), **auth)
 
     if source.startswith("oci://"):
         from oikb.connectors.oracle_storage import OracleStorageConnector, parse_oracle_source
         parsed = parse_oracle_source(source)
-        return OracleStorageConnector(bucket=parsed["bucket"], prefix=parsed.get("prefix"))
+        return OracleStorageConnector(bucket=parsed["bucket"], prefix=parsed.get("prefix"), **auth)
 
     if source.startswith("productboard:"):
         from oikb.connectors.productboard import ProductBoardConnector
-        return ProductBoardConnector()
+        return ProductBoardConnector(**auth)
 
     if source.startswith("xenforo:"):
         from oikb.connectors.xenforo import XenForoConnector, parse_xenforo_source
         parsed = parse_xenforo_source(source)
-        return XenForoConnector(forum_id=parsed.get("forum_id"))
+        return XenForoConnector(forum_id=parsed.get("forum_id"), **auth)
 
     if source.startswith("zulip:"):
         from oikb.connectors.zulip import ZulipConnector, parse_zulip_source
         parsed = parse_zulip_source(source)
-        return ZulipConnector(stream=parsed.get("stream"))
+        return ZulipConnector(stream=parsed.get("stream"), **auth)
 
     if source.startswith("gong:"):
         from oikb.connectors.gong import GongConnector
-        return GongConnector()
+        return GongConnector(**auth)
 
     if source.startswith("fireflies:"):
         from oikb.connectors.fireflies import FirefliesConnector
-        return FirefliesConnector()
+        return FirefliesConnector(**auth)
 
     if source.startswith("dokuwiki:"):
         from oikb.connectors.dokuwiki import DokuWikiConnector, parse_dokuwiki_source
         parsed = parse_dokuwiki_source(source)
-        return DokuWikiConnector(namespace=parsed.get("namespace"))
+        return DokuWikiConnector(namespace=parsed.get("namespace"), **auth)
 
     if source.startswith("servicenow:"):
         from oikb.connectors.servicenow import ServiceNowConnector, parse_servicenow_source
@@ -327,16 +338,23 @@ def _resolve_connector(
             fields=fields,
             fmt=parsed.get("format", "markdown"),
             limit=int(parsed.get("limit", "1000")),
+            **auth,
         )
 
     if source.startswith("zotero:"):
         from oikb.connectors.zotero import ZoteroConnector, parse_zotero_source
         parsed = parse_zotero_source(source)
-        return ZoteroConnector(hierarchy=parsed.get("hierarchy"), library_id=parsed.get("library_id"))
+        return ZoteroConnector(
+            hierarchy=parsed.get("hierarchy"),
+            **_with_auth({"library_id": parsed.get("library_id")}, auth),
+        )
 
     # Default: local filesystem.
     from oikb.connectors.filesystem import FilesystemConnector
-    return FilesystemConnector(source)
+    connector = FilesystemConnector(source)
+    if auth:
+        raise TypeError("Filesystem connector does not accept auth parameters")
+    return connector
 
 
 def _interpolate_env(obj: Any) -> Any:
@@ -563,7 +581,7 @@ def sync(
 
     try:
         connector = _resolve_connector(source, branch, source_path, auth=_parse_auth_option(auth_pairs))
-    except (FileNotFoundError, ImportError, ValueError) as e:
+    except (FileNotFoundError, ImportError, ValueError, TypeError) as e:
         click.echo(click.style(f"Error: {e}", fg="red"), err=True)
         sys.exit(1)
     if include_source_header:
@@ -654,7 +672,7 @@ def diff(
 
     try:
         connector = _resolve_connector(source, branch, source_path, auth=_parse_auth_option(auth_pairs))
-    except (FileNotFoundError, ImportError, ValueError) as e:
+    except (FileNotFoundError, ImportError, ValueError, TypeError) as e:
         click.echo(click.style(f"Error: {e}", fg="red"), err=True)
         sys.exit(1)
     if include_source_header:
