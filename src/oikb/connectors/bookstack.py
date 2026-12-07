@@ -120,7 +120,7 @@ class BookStackConnector(BaseConnector):
         return [book for book in books if not self._excluded(book)]
 
     def _page_entries(self, pages: list[dict], shelf_name: str | None = None) -> list[ManifestEntry]:
-        return [self._page_entry(page, shelf_name) for page in pages if not self._excluded(page)]
+        return [self._page_entry(page, shelf_name) for page in pages]
 
     def _page_entry(self, page: dict, shelf_name: str | None = None) -> ManifestEntry:
         page_id = str(page["id"])
