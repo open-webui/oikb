@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.2] - 2026-12-07
+
+### Added
+
+- **Craft documents**: sync documents from a Craft API connection as Markdown under their folder path. oikb places unsorted documents at the root and daily notes under `Daily Notes`. Connect with `CRAFT_API_URL` and optional `CRAFT_API_KEY`, or set `base_url` and `token` per source. oikb skips trash, templates and unchanged documents by default. You can narrow a sync to one folder or built-in section. With `include-source-header` turned on, oikb adds the Craft link and edit date to each document.
+- **Per-source credentials for every connector**: set per-source credentials in `.oikb.yaml` under `auth` or pass them with `--auth` for every connector that signs in. oikb now accepts per-source credentials for S3, GCS, R2, Oracle Cloud Storage, Zotero WebDAV and Zulip alongside environment variables and default provider config files.
+- **Daemon source list endpoint**: `GET /sources` returns each configured source with its name, Knowledge Base ID and location. `GET /sources` requires the same API key as `GET /history` and `POST /sync`. Models connected to oikb as a Tool Server can now look up valid source names and Knowledge Base IDs on their own.
+
+### Fixed
+
+- **Google Drive filenames with slashes**: Open WebUI strips everything up to the last slash in an uploaded filename, so oikb uploaded Google Drive files with a slash in their name again on every sync. oikb now replaces slashes in Google Drive file and folder names with underscores. When two files in the same folder end up with the same name, oikb appends the Drive ID so both stay separate.
+- **BookStack excluded IDs**: BookStack uses separate IDs for shelves, books and pages. When you excluded a book or shelf with `exclude_ids`, oikb also skipped any page with that same ID, even inside a kept book or shelf. oikb now applies `exclude_ids` only to the BookStack source level you sync (shelves, books or pages).
+- **Daemon shutdown during local directory scans**: when the daemon received `SIGTERM` while scanning a large local directory, it kept scanning, so Docker hit its stop timeout and killed the container with exit 137. The daemon now checks for `SIGTERM` during local directory scans, even partway through large files, so it stops right away and exits cleanly.
+
 ## [0.6.1] - 2026-11-29
 
 ### Added

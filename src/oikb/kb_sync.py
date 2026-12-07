@@ -46,6 +46,14 @@ class _SourceHeaderConnector(BaseConnector):
         self._inner = inner
         self._headers: dict[tuple[str, str], bytes] = {}
 
+    @property
+    def cancel_requested(self) -> Callable[[], bool] | None:
+        return self._inner.cancel_requested
+
+    @cancel_requested.setter
+    def cancel_requested(self, value: Callable[[], bool] | None) -> None:
+        self._inner.cancel_requested = value
+
     def build_manifest(self) -> list[ManifestEntry]:
         manifest: list[ManifestEntry] = []
         for item in self._inner.build_manifest():
@@ -122,6 +130,8 @@ def run_entries_sync(
             ))
             if entry.get("include-source-header"):
                 connector = _SourceHeaderConnector(connector)
+            if cancel_requested is not None:
+                connector.cancel_requested = cancel_requested
             source_manifest = connector.build_manifest()
             if manifest_filter:
                 source_manifest = manifest_filter(source_manifest)

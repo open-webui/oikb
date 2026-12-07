@@ -21,7 +21,7 @@ from rich.progress import (
 )
 
 from oikb.client import OikbClient
-from oikb.connectors import BaseConnector, ManifestEntry, SourceFileUnavailable
+from oikb.connectors import BaseConnector, ManifestEntry, SourceFileUnavailable, SyncCancelled
 from oikb.history import SyncHistory
 from oikb.ignore import glob_match
 
@@ -67,10 +67,6 @@ class SyncResult:
         if self.skipped_failed:
             parts.append(f"{self.skipped_failed} skipped (failed to process)")
         return ", ".join(parts) if parts else "nothing to do"
-
-
-class SyncCancelled(Exception):
-    """Raised when a running sync is asked to stop."""
 
 
 def parse_size(value: str | int | None) -> int | None:
@@ -205,6 +201,8 @@ def _run_sync_inner(
 
     # ── 1. Build manifest ──────────────────────────────────────
     check_stop()
+    if cancel_requested is not None:
+        connector.cancel_requested = cancel_requested
     if show_progress:
         with _console.status("[bold blue]Scanning source..."):
             manifest = connector.build_manifest()

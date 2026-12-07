@@ -11,8 +11,14 @@ from oikb.connectors import BaseConnector, ManifestEntry
 class OracleStorageConnector(BaseConnector):
     """Sync files from Oracle Cloud Infrastructure Object Storage."""
 
-    def __init__(self, bucket: str, prefix: str | None = None,
-                 namespace: str | None = None):
+    def __init__(
+        self,
+        bucket: str,
+        prefix: str | None = None,
+        namespace: str | None = None,
+        config_file: str | None = None,
+        profile: str | None = None,
+    ):
         try:
             import oci
         except ImportError:
@@ -21,7 +27,12 @@ class OracleStorageConnector(BaseConnector):
         self.bucket = bucket
         self.prefix = prefix or ""
         self._namespace = namespace or os.environ.get("OCI_NAMESPACE", "")
-        config = oci.config.from_file()
+        config_kwargs: dict[str, str] = {}
+        if config_file:
+            config_kwargs["file_location"] = config_file
+        if profile:
+            config_kwargs["profile_name"] = profile
+        config = oci.config.from_file(**config_kwargs)
         if not self._namespace:
             self._namespace = oci.ObjectStorageClient(config).get_namespace().data
         self._client = oci.ObjectStorageClient(config)

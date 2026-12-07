@@ -23,15 +23,6 @@ DEFAULT_IGNORE = frozenset({
 })
 
 
-def _sha256(path: Path) -> str:
-    """Compute SHA-256 hex digest of a file, reading in 64 KiB chunks."""
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(65_536):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 class FilesystemConnector(BaseConnector):
     """Walk a local directory tree and produce a manifest.
 
@@ -59,11 +50,21 @@ class FilesystemConnector(BaseConnector):
 
     def build_manifest(self) -> list[ManifestEntry]:
         """Recursively walk root, computing SHA-256 for each file."""
+        self._check_stop()
         entries: list[ManifestEntry] = []
         self._walk(self.root, "", entries)
         # Sort for deterministic output.
         entries.sort(key=lambda e: e.display_path)
         return entries
+
+    def _sha256(self, path: Path) -> str:
+        """Compute SHA-256 hex digest of a file, reading in 64 KiB chunks."""
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            while chunk := f.read(65_536):
+                self._check_stop()
+                h.update(chunk)
+        return h.hexdigest()
 
     def _walk(
         self,
@@ -73,6 +74,7 @@ class FilesystemConnector(BaseConnector):
     ) -> None:
         """Recursive directory walker."""
         for child in sorted(directory.iterdir()):
+            self._check_stop()
             # Always skip built-in ignores.
             if child.name in self.builtin_ignore or child.name.startswith((".", "~$")):
                 continue
@@ -94,7 +96,7 @@ class FilesystemConnector(BaseConnector):
                     ManifestEntry(
                         filename=child.name,
                         path=relative_prefix,
-                        checksum=_sha256(child),
+                        checksum=self._sha256(child),
                         size=child.stat().st_size,
                     )
                 )

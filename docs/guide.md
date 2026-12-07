@@ -16,6 +16,7 @@ A complete guide to syncing content into Open WebUI Knowledge Bases.
   - [Global Defaults](#global-defaults)
   - [Source Links in Synced Text](#source-links-in-synced-text)
   - [Environment Variable Interpolation](#environment-variable-interpolation)
+  - [Per-Source Credentials](#per-source-credentials)
 - [Sources](#sources)
   - [Local Directories](#local-directories)
   - [GitHub](#github)
@@ -27,6 +28,7 @@ A complete guide to syncing content into Open WebUI Knowledge Bases.
   - [SharePoint](#sharepoint)
   - [Nextcloud](#nextcloud)
   - [Zammad](#zammad)
+  - [Craft](#craft)
   - [All Connectors](#all-connectors)
 - [Filtering](#filtering)
   - [Include / Exclude Globs](#include--exclude-globs)
@@ -227,7 +229,7 @@ Per-entry values override defaults. Nested dicts (filter, notify) are deep-merge
 
 ### Source Links in Synced Text
 
-With `include-source-header`, synced Confluence, Notion and Jira text files start with a link to the original page and its last edit date:
+With `include-source-header`, synced Confluence, Notion, Jira and Craft text files start with a link to the original page and its last edit date:
 
 ```text
 Source: https://example.atlassian.net/wiki/pages/viewpage.action?pageId=123456
@@ -263,6 +265,51 @@ sources:
 ```
 
 This enables GitOps workflows where `.oikb.yaml` is committed to the repo but secrets come from the runtime environment.
+
+### Per-Source Credentials
+
+Every connector that uses credentials accepts an `auth:` block in `.oikb.yaml` (or repeated `--auth key=value` flags on the CLI), so two sources of the same connector type can use different accounts or service accounts. Any field omitted from `auth:` falls back to its environment variable or default SDK config file.
+
+```yaml
+sources:
+  - name: team-a-drive
+    source: gdrive:FOLDER_A
+    kb-id: kb-a
+    auth:
+      service_account_file: /secrets/team-a.json
+
+  - name: team-b-drive
+    source: gdrive:FOLDER_B
+    kb-id: kb-b
+    auth:
+      service_account_file: /secrets/team-b.json
+```
+
+Single-token connectors take `token` (and `base_url` for self-hosted services). Multi-field and cloud storage connectors accept these keys:
+
+| Connector | `auth:` keys |
+|---|---|
+| **S3** | `access_key_id`, `secret_access_key`, `session_token`, `endpoint_url`, `region`, `profile` |
+| **GCS / Google Drive / Gmail** | `service_account_file` |
+| **Azure Blob** | `connection_string` |
+| **Cloudflare R2** | `account_id`, `access_key_id`, `secret_access_key` |
+| **Oracle Cloud Storage** | `namespace`, `config_file`, `profile` |
+| **SharePoint** | `tenant_id`, `client_id`, `client_secret`, `certificate_path`, `certificate_password`, `cloud` |
+| **Teams** | `tenant_id`, `client_id`, `client_secret` |
+| **Confluence** | `base_url`, `user`, `token`, `api_version` |
+| **Jira / Guru** | `base_url` (Jira), `user`, `token` |
+| **Bitbucket** | `token`, `user`, `app_password` |
+| **BookStack** | `base_url`, `token_id`, `token_secret` |
+| **Discourse** | `base_url`, `api_key`, `username` |
+| **Nextcloud / DokuWiki** | `base_url`, `user`, `password` |
+| **ServiceNow** | `instance`, `user`, `password` |
+| **Salesforce** | `instance_url`, `token` |
+| **Freshdesk / Egnyte** | `domain`, `token` |
+| **Zendesk** | `subdomain`, `user`, `token` |
+| **Slab** | `org`, `token` |
+| **Gong** | `access_key`, `secret` |
+| **Zulip** | `base_url`, `email`, `token` |
+| **Zotero** | `library_id`, `library_type`, `api_key`, `webdav_url`, `webdav_user`, `webdav_password` |
 
 ---
 
@@ -637,6 +684,59 @@ sources:
       token: ${ZAMMAD_TOKEN}
 ```
 
+### Craft
+
+Sync documents from a Craft space:
+
+```bash
+export CRAFT_API_URL=https://connect.craft.do/links/your-link/api/v1
+export CRAFT_API_KEY=your-key
+
+oikb sync craft: --kb-id your-kb-id
+oikb sync 'craft:?folder=Recipes' --kb-id your-kb-id
+oikb sync 'craft:?location=daily_notes' --kb-id your-journal-kb-id
+```
+
+In Craft, create an API connection with **All Documents** scope and **Read
+only** permission, and copy its API URL. For a connection in API Key access
+mode, also create a key.
+
+| Setting | Description |
+|---|---|
+| `auth.base_url` / `CRAFT_API_URL` | The connection's API URL. Treat it as a secret because it identifies your space. |
+| `auth.token` / `CRAFT_API_KEY` | API key. Optional for a connection in Public access mode. |
+| `?folder=` | Only sync this folder and its subfolders, by name or id. |
+| `?location=` | Only sync `unsorted`, `daily_notes` or `templates`. |
+
+By default every document syncs except those in the trash and templates. Each
+document becomes `<folder>/<subfolder>/<title>_<id>.md` as markdown with the
+title as a heading. Unsorted documents sit at the root and daily notes under
+`Daily Notes/`. A sync only downloads documents whose timestamp changed. Error
+messages name only the endpoint, never the API URL. In daemon mode, `httpx`
+logs full request URLs at `INFO` level, so set `--log-level WARNING` if daemon
+logs are shared.
+
+`?folder=` and `?location=` paths are relative to that folder or location, so
+`craft:?location=daily_notes` puts daily notes directly at the root. Switching
+a source between forms moves its files, which re-uploads them. With
+`include-source-header`, the source link is a `craftdocs://` link that opens
+the document in the Craft app.
+
+Craft allows 100 API requests a minute per space, shared with other API or MCP
+clients of the space. When Craft answers 429, oikb waits for `Retry-After` or
+backs off before retrying.
+
+```yaml
+sources:
+  - name: craft
+    source: craft:
+    kb-id: your-kb-id
+    include-source-header: true
+    auth:
+      base_url: ${CRAFT_API_URL}
+      token: ${CRAFT_API_KEY:-}
+```
+
 ### Zotero
 
 Sync PDF attachment text from Zotero collections into KB directories. A bare
@@ -670,13 +770,13 @@ Optional settings:
 
 ### All Connectors
 
-48 connectors available. See the full list:
+49 connectors available. See the full list:
 
 | Category | Sources |
 |---|---|
 | **Git** | GitHub, GitLab, Gitea, Bitbucket |
 | **Cloud Storage** | S3, GCS, Azure Blob, Dropbox, R2, Google Drive, SharePoint, Nextcloud, Egnyte, Oracle Cloud |
-| **Wikis & KBs** | Confluence, Notion, BookStack, Discourse, GitBook, Guru, Outline, Slab, Document360, DokuWiki, Google Sites |
+| **Wikis & KBs** | Confluence, Notion, Craft, BookStack, Discourse, GitBook, Guru, Outline, Slab, Document360, DokuWiki, Google Sites |
 | **Ticketing** | Jira, Linear, Zendesk, Freshdesk, Zammad, Asana, ClickUp, Airtable, ServiceNow, ProductBoard |
 | **Messaging** | Slack, Discord, Microsoft Teams, Gmail, Zulip |
 | **Meetings** | Gong, Fireflies |
@@ -786,6 +886,7 @@ Both can be mixed in the same config. Auto-detected by field count.
 |---|---|
 | `GET /health` | Sync status for all sources (k8s readiness probe) |
 | `GET /health/ready` | Liveness probe |
+| `GET /sources` | List configured sources with names, KB IDs, and locations |
 | `GET /metrics` | Prometheus metrics |
 | `GET /history` | Sync history (filterable by KB, errors) |
 | `POST /sync/{name-or-kb-id}` | Trigger immediate sync |

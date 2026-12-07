@@ -53,7 +53,11 @@ def _prepare_gitea_metadata(entry: dict) -> dict:
         raise ValueError("Gitea webhook sources require kb-id")
     parsed = parse_gitea_source(entry["source"])
     parsed["path"] = entry.get("path") if entry.get("path") is not None else parsed["path"]
-    with GiteaConnector(**parsed, branch=entry.get("branch"), **(entry.get("auth") or {})) as connector:
+    auth = entry.get("auth")
+    auth = {} if auth is None else auth
+    if not isinstance(auth, dict):
+        raise TypeError("Source auth must be a mapping of credential keys and values")
+    with GiteaConnector(**parsed, branch=entry.get("branch"), **auth) as connector:
         return {"secret": secret, "base_url": connector._base_url,
                 "full_name": f"{connector.owner}/{connector.repo}".casefold(),
                 "wiki": connector.is_wiki, "branch": connector.branch}

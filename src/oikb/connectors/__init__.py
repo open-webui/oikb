@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Callable
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +48,10 @@ class SourceFileUnavailable(Exception):
     """Raised when a source advertises a file but cannot provide its bytes."""
 
 
+class SyncCancelled(Exception):
+    """Raised when a running sync is asked to stop."""
+
+
 class BaseConnector(ABC):
     """Abstract base for all content source connectors.
 
@@ -54,6 +59,12 @@ class BaseConnector(ABC):
       - build_manifest(): enumerate all files with checksums
       - read_file(): return raw bytes for a specific file
     """
+
+    cancel_requested: Callable[[], bool] | None = None
+
+    def _check_stop(self) -> None:
+        if self.cancel_requested and self.cancel_requested():
+            raise SyncCancelled("sync cancelled")
 
     @abstractmethod
     def build_manifest(self) -> list[ManifestEntry]:

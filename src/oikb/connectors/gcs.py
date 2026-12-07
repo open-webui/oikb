@@ -23,6 +23,7 @@ class GCSConnector(BaseConnector):
         self,
         bucket: str,
         prefix: str | None = None,
+        service_account_file: str | None = None,
     ):
         try:
             from google.cloud import storage
@@ -35,7 +36,11 @@ class GCSConnector(BaseConnector):
         self.bucket_name = bucket
         self.prefix = prefix.strip("/") + "/" if prefix else ""
 
-        client = storage.Client()
+        client = (
+            storage.Client.from_service_account_json(service_account_file)
+            if service_account_file
+            else storage.Client()
+        )
         self._bucket = client.bucket(bucket)
 
     def build_manifest(self) -> list[ManifestEntry]:
