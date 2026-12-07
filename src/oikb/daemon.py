@@ -167,6 +167,26 @@ async def ready():
 
 
 @app.get(
+    "/sources",
+    operation_id="list_sources",
+    summary="List configured sync sources",
+    dependencies=[Depends(verify_api_key)],
+)
+async def list_sources():
+    """Returns configured sync sources with their alias names, Knowledge Base IDs, and source locations. Use this to find valid identifiers before calling trigger_sync."""
+    return {
+        "sources": [
+            {
+                "name": entry.get("name"),
+                "kb_id": entry.get("kb-id"),
+                "source": entry.get("source"),
+            }
+            for entry in _entries
+        ]
+    }
+
+
+@app.get(
     "/history",
     operation_id="get_sync_history",
     summary="Query sync history log",
@@ -193,7 +213,7 @@ async def history_endpoint(
     dependencies=[Depends(verify_api_key)],
 )
 async def trigger_sync(identifier: str, dry_run: bool = False):
-    """Triggers an immediate sync matching the given alias or Knowledge Base ID. The sync runs asynchronously in the background. Use get_sync_status to check progress. Set dry_run=true to preview changes without uploading."""
+    """Triggers an immediate sync matching the given alias or Knowledge Base ID. Use list_sources to find valid aliases and Knowledge Base IDs. The sync runs asynchronously in the background. Use get_sync_status to check progress. Set dry_run=true to preview changes without uploading."""
     for entry in _entries:
         if entry.get("name") == identifier or entry.get("kb-id") == identifier:
             if dry_run:
@@ -516,6 +536,7 @@ def start_daemon(
         if webhook_entries:
             click.echo(f"  {len(webhook_entries)} webhook-enabled source(s)")
         click.echo(f"  GET  http://localhost:{port}/health")
+        click.echo(f"  GET  http://localhost:{port}/sources")
         click.echo(f"  GET  http://localhost:{port}/metrics")
         click.echo(f"  GET  http://localhost:{port}/history")
         click.echo(f"  POST http://localhost:{port}/sync/{{kb_id}}")

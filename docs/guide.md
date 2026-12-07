@@ -886,6 +886,7 @@ Both can be mixed in the same config. Auto-detected by field count.
 |---|---|
 | `GET /health` | Sync status for all sources (k8s readiness probe) |
 | `GET /health/ready` | Liveness probe |
+| `GET /sources` | List configured sources with names, KB IDs, and locations |
 | `GET /metrics` | Prometheus metrics |
 | `GET /history` | Sync history (filterable by KB, errors) |
 | `POST /sync/{name-or-kb-id}` | Trigger immediate sync |

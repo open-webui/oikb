@@ -56,12 +56,13 @@ Features:
 - **Scheduled sync** — simple intervals (`30m`, `1h`) or cron expressions (`0 6 * * 1-5`)
 - **Webhooks** — sync on source changes via `/webhooks/github`, `/webhooks/gitlab`, `/webhooks/gitea`, `/webhooks/slack`, `/webhooks/confluence`
 - **Health checks** — `GET /health` for Docker/K8s readiness probes
+- **Source list** — `GET /sources` lists configured source names, KB IDs, and locations
 - **Prometheus metrics** — `GET /metrics` exports sync counters, duration histograms, and error rates
 - **Sync history** — `GET /history` queryable log of all syncs
 - **On-demand sync** — `POST /sync/{identifier}` trigger by `name` or `kb-id`
 - **Failure notifications** — webhook POST on sync errors, compatible with Slack, PagerDuty, Opsgenie
 - **API key auth** — set `OIKB_API_KEY` to secure endpoints (Docker secrets `_FILE` supported)
-- **OpenAPI tool server** — add `http://oikb:8080` as a Tool Server in Open WebUI (Settings → Connections) and let the LLM trigger syncs, check status, and query history
+- **OpenAPI tool server** — add `http://oikb:8080` as a Tool Server in Open WebUI (Settings → Connections) and let the LLM list sources, trigger syncs, check status, and query history
 
 ```yaml
 # .oikb.yaml
