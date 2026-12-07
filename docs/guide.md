@@ -703,28 +703,28 @@ mode, also create a key.
 
 | Setting | Description |
 |---|---|
-| `auth.api_url` / `CRAFT_API_URL` | The connection's API URL. Treat it as a secret: it identifies your space. |
-| `auth.api_key` / `CRAFT_API_KEY` | API key; not needed for a connection in Public access mode. |
+| `auth.base_url` / `CRAFT_API_URL` | The connection's API URL. Treat it as a secret because it identifies your space. |
+| `auth.token` / `CRAFT_API_KEY` | API key. Optional for a connection in Public access mode. |
 | `?folder=` | Only sync this folder and its subfolders, by name or id. |
 | `?location=` | Only sync `unsorted`, `daily_notes` or `templates`. |
 
 By default every document syncs except those in the trash and templates. Each
 document becomes `<folder>/<subfolder>/<title>_<id>.md` as markdown with the
 title as a heading. Unsorted documents sit at the root and daily notes under
-`Daily Notes/`. A sync only downloads documents whose last-modified time
-changed. Error messages name only the endpoint, never the API URL.
+`Daily Notes/`. A sync only downloads documents whose timestamp changed. Error
+messages name only the endpoint, never the API URL. In daemon mode, `httpx`
+logs full request URLs at `INFO` level, so set `--log-level WARNING` if daemon
+logs are shared.
 
 `?folder=` and `?location=` paths are relative to that folder or location, so
-`craft:?location=daily_notes` puts daily notes at the root rather than under
-`Daily Notes/`. Switching a source between forms moves its files, which
-re-uploads them. With `include-source-header`, the source link is a
-`craftdocs://` link that opens the document in the Craft app.
+`craft:?location=daily_notes` puts daily notes directly at the root. Switching
+a source between forms moves its files, which re-uploads them. With
+`include-source-header`, the source link is a `craftdocs://` link that opens
+the document in the Craft app.
 
-Craft allows 100 API requests a minute per space, shared with any other API or
-MCP clients of the space. oikb paces its requests to stay under that, and when
-Craft still answers 429 it waits for the limit window (honouring `Retry-After`)
-before retrying. A first sync of a large space therefore takes about 0.6
-seconds per document.
+Craft allows 100 API requests a minute per space, shared with other API or MCP
+clients of the space. When Craft answers 429, oikb waits for `Retry-After` or
+backs off before retrying.
 
 ```yaml
 sources:
@@ -733,8 +733,8 @@ sources:
     kb-id: your-kb-id
     include-source-header: true
     auth:
-      api_url: ${CRAFT_API_URL}
-      api_key: ${CRAFT_API_KEY}
+      base_url: ${CRAFT_API_URL}
+      token: ${CRAFT_API_KEY:-}
 ```
 
 ### Zotero

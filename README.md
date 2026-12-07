@@ -163,22 +163,6 @@ oikb sync "zotero:Research%%Machine Learning" --kb-id your-kb-id
 
 Some connectors need an optional extra: `pip install oikb[gdrive]`, `pip install oikb[s3]`, `pip install oikb[zotero]`, or `pip install oikb[all]` for everything.
 
-### Craft
-
-Sync documents from a Craft space (no extra dependency):
-
-```bash
-export CRAFT_API_URL=https://connect.craft.do/links/your-link/api/v1
-export CRAFT_API_KEY=your-key   # Optional for Public connections
-
-oikb sync craft: --kb-id your-kb-id
-oikb sync 'craft:?folder=Recipes' --kb-id your-kb-id
-```
-
-Create an API connection in Craft with All Documents scope and read-only
-permission. Trash and templates are left out. See the [Craft guide](docs/guide.md#craft)
-for folders, daily notes, and rate limits.
-
 ### Gitea
 
 Sync repository files or built-in wiki pages from Gitea 1.24.0+ (no extra dependency):
@@ -211,6 +195,22 @@ oikb sync 'zammad:support.example.com?states=published,internal' --kb-id your-ag
 
 Only published answers sync by default. See the [Zammad guide](docs/guide.md#zammad)
 for answer states, paths, and multilingual knowledge bases.
+
+### Craft
+
+Sync documents from a Craft space (no extra dependency):
+
+```bash
+export CRAFT_API_URL=https://connect.craft.do/links/your-link/api/v1
+export CRAFT_API_KEY=your-key   # Optional for Public connections
+
+oikb sync craft: --kb-id your-kb-id
+oikb sync 'craft:?folder=Recipes' --kb-id your-kb-id
+```
+
+Create an API connection in Craft with All Documents scope and read-only
+permission. Trash and templates are left out. See the [Craft guide](docs/guide.md#craft)
+for folders, daily notes and rate limits.
 
 ### Zotero
 
