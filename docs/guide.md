@@ -767,6 +767,62 @@ Optional settings:
 | `ZOTERO_UNFILED_DIR` | Directory for root library items, default `_unfiled` |
 | `ZOTERO_WEBDAV_URL` | WebDAV Zotero storage base; fetches `<attachment-key>.zip` on Zotero file 404 |
 | `ZOTERO_WEBDAV_USER` / `ZOTERO_WEBDAV_PASSWORD` | WebDAV credentials |
+| `ZOTERO_INCLUDE_HTML` | Also sync HTML snapshots (saved web pages) when true |
+| `ZOTERO_DOCLING_URL` | docling-serve URL; converts PDFs and snapshots with Docling instead |
+| `ZOTERO_DOCLING_PARAMS` | JSON object of docling-serve conversion options |
+| `ZOTERO_DOCLING_TIMEOUT` | Seconds to wait for Docling per file, default `600` |
+| `ZOTERO_OUTPUT_FORMAT` | `txt` (default) or `md`; `md` needs Docling |
+
+Every setting takes a per-library override with the library ID appended, such as
+`ZOTERO_DOCLING_URL_123456`. None of the settings below renames or uploads again a
+PDF already in a Knowledge Base.
+
+#### HTML snapshots
+
+`ZOTERO_INCLUDE_HTML=true` also syncs web pages saved to Zotero as snapshots,
+as one text file per snapshot. Linked files and links to web pages are left
+out, because Zotero stores no file for them. A snapshot with no text, or one
+whose archive is damaged or encrypted, is skipped and listed by `oikb failures`.
+
+#### Docling
+
+By default oikb takes PDF text from Zotero's own index or from PyMuPDF. With
+`ZOTERO_DOCLING_URL` set, oikb sends every PDF and snapshot to a
+[docling-serve](https://github.com/docling-project/docling-serve) server
+instead, which adds OCR, table structure and picture descriptions.
+
+```bash
+export ZOTERO_DOCLING_URL=http://docling:5001 # no credentials in the URL
+export ZOTERO_DOCLING_PARAMS='{"do_ocr": true, "ocr_lang": ["en", "de"], "table_mode": "accurate"}'
+export ZOTERO_OUTPUT_FORMAT=md
+```
+
+- `ZOTERO_DOCLING_PARAMS` holds docling-serve's conversion options. oikb sets
+  `to_formats` itself from `ZOTERO_OUTPUT_FORMAT`.
+- oikb only reads the `ZOTERO_DOCLING_*` names. Open WebUI's `DOCLING_SERVER_URL`
+  and `DOCLING_PARAMS` are ignored, so a shared env file does not turn this on.
+- Turning Docling on or changing its options uploads nothing again. Files
+  already in the Knowledge Base keep their text until they change in Zotero.
+  Run `oikb reset --kb-id ID` to convert everything again.
+- oikb contacts Docling only when a file has to be converted. While Docling is
+  down or returns an error, the affected files are skipped with a warning and
+  tried again on the next sync. A changed file keeps its old copy in the
+  Knowledge Base until its new text is ready.
+- A file Docling converts to no text is listed by `oikb failures` and skipped
+  until it changes in Zotero or you run `oikb failures --clear`.
+- `ZOTERO_CHECKSUM=content` cannot be combined with Docling, because it would
+  convert every file on every sync.
+
+#### Markdown output
+
+`ZOTERO_OUTPUT_FORMAT=md` asks Docling for Markdown instead of plain text and
+names new files `.md`. A `.txt` file already in the Knowledge Base stays as it
+is until its item changes in Zotero. It is then replaced by a `.md` file, once
+Docling has converted it. To find those files, oikb asks Open WebUI one more
+time per sync which `.txt` files it still holds.
+
+To convert every file to Markdown at once, run `oikb reset --kb-id ID` and
+sync again.
 
 ### All Connectors
 

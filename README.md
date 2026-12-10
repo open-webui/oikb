@@ -236,6 +236,13 @@ Options:
 | `ZOTERO_UNFILED_DIR` | Directory for root library items, default `_unfiled` |
 | `ZOTERO_WEBDAV_URL` | WebDAV Zotero storage base; fetches `<attachment-key>.zip` on Zotero file 404 |
 | `ZOTERO_WEBDAV_USER` / `ZOTERO_WEBDAV_PASSWORD` | WebDAV credentials |
+| `ZOTERO_INCLUDE_HTML` | Also sync HTML snapshots (saved web pages) when true |
+| `ZOTERO_DOCLING_URL` | docling-serve URL; converts PDFs and snapshots with Docling instead |
+| `ZOTERO_DOCLING_PARAMS` | JSON object of docling-serve conversion options |
+| `ZOTERO_DOCLING_TIMEOUT` | Seconds to wait for Docling per file, default `600` |
+| `ZOTERO_OUTPUT_FORMAT` | `txt` (default) or `md`; `md` needs Docling |
+
+See the [Zotero guide](docs/guide.md#zotero) for HTML snapshots, Docling and Markdown output.
 
 ## Filters
 
