@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 import click
@@ -21,7 +21,13 @@ from rich.progress import (
 )
 
 from oikb.client import OikbClient
-from oikb.connectors import BaseConnector, ManifestEntry, SourceFileUnavailable, SyncCancelled
+from oikb.connectors import (
+    BaseConnector,
+    ManifestEntry,
+    SourceFileUnavailable,
+    SourceFileUnreadable,
+    SyncCancelled,
+)
 from oikb.history import SyncHistory
 from oikb.ignore import glob_match
 
@@ -152,9 +158,9 @@ def run_sync(
       1. Build manifest from connector
       2. Apply optional manifest filter
       3. POST manifest to /sync/diff
-      4. Cleanup stale files (delete before upload)
+      4. Cleanup deleted files
       5. Create missing directories
-      6. Upload added + modified files
+      6. Upload added + modified files, replacing each modified file's old copy
     """
     result = SyncResult()
     result.errors = []
@@ -230,6 +236,7 @@ def _run_sync_inner(
 
     # ── 3. Compute diff ────────────────────────────────────────
     check_stop()
+    manifest, replaced = _keep_previous_filenames(client, kb_id, manifest)
     if show_progress:
         with _console.status("[bold blue]Computing diff..."):
             diff = client.sync_diff(kb_id, [e.to_dict() for e in manifest])
@@ -247,6 +254,13 @@ def _run_sync_inner(
     directory_map: dict[str, str] = diff.get("directory_map", {})
 
     result.unmodified = unmodified_count
+
+    # A renamed file replaces its old copy like a modified one: removed once the new content is read.
+    for entry in added:
+        if _entry_key(entry) in replaced:
+            entry["stale_file_id"] = replaced[_entry_key(entry)]
+    replacing = {entry.get("stale_file_id") for entry in added}
+    deleted = [d for d in deleted if d["file_id"] not in replacing]
 
     manifest_by_key = {(e.path, e.filename): e for e in manifest}
     reported = {_entry_key(e) for e in (*added, *modified)}
@@ -367,10 +381,8 @@ def _run_sync_inner(
         return result
 
     # ── 4. Cleanup stale files ─────────────────────────────────
-    stale_file_ids = [
-        *[d["file_id"] for d in deleted],
-        *[m["stale_file_id"] for m in modified],
-    ]
+    # A modified file's old copy is removed in step 6, once its new content is read.
+    stale_file_ids = [d["file_id"] for d in deleted]
 
     if stale_file_ids or rmdir:
         check_stop()
@@ -449,6 +461,9 @@ def _run_sync_inner(
             check_stop()
             try:
                 content = connector.read_file(path, filename)
+                if entry.get("stale_file_id"):
+                    client.sync_cleanup(kb_id, [entry["stale_file_id"]])
+                    del entry["stale_file_id"]
                 if not content:
                     if progress is not None:
                         progress.update(task_id, advance=1, description=f"[yellow]⚠ {display}[/yellow]")
@@ -471,6 +486,10 @@ def _run_sync_inner(
                 return (change_type, None)
             except SourceFileUnavailable as e:
                 message = f"{display}: {e}"
+                if history and isinstance(e, SourceFileUnreadable):
+                    # No upload happened, so there is no file ID to check next sync.
+                    history.track_upload(kb_id, path, filename, manifest_entry.checksum, "")
+                    history.mark_upload_failed(kb_id, path, filename, str(e))
                 if progress is not None:
                     progress.update(task_id, advance=1, description=f"[yellow]⚠ {display}[/yellow]")
                 else:
@@ -551,6 +570,33 @@ def _run_sync_inner(
                 _tally(_upload_one(i, entry, change_type, None, None))
 
     return result
+
+
+def _keep_previous_filenames(
+    client: OikbClient, kb_id: str, manifest: list[ManifestEntry],
+) -> tuple[list[ManifestEntry], dict[tuple[str, str], str]]:
+    """Give renamed files their previous name back where the Knowledge Base still holds them unchanged.
+
+    Also returns the old copy's file ID for each renamed file that changed, keyed by its new name.
+    """
+    renamed = [replace(e, filename=e.previous_filename) for e in manifest if e.previous_filename]
+    if not renamed:
+        return manifest, {}
+    diff = client.sync_diff(kb_id, [e.to_dict() for e in renamed])
+    stale = {_entry_key(e): e["stale_file_id"] for e in diff.get("modified", [])}
+    changed = {*stale, *(_entry_key(e) for e in diff.get("added", []))}
+    kept = [
+        replace(e, filename=e.previous_filename)
+        if e.previous_filename and (e.path, e.previous_filename) not in changed
+        else e
+        for e in manifest
+    ]
+    replaced = {
+        (e.path, e.filename): stale[(e.path, e.previous_filename)]
+        for e in manifest
+        if (e.path, e.previous_filename) in stale
+    }
+    return kept, replaced
 
 
 def _entry_key(entry: dict) -> tuple[str, str]:
