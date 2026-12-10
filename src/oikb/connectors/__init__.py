@@ -19,6 +19,8 @@ class ManifestEntry:
         size:     File size in bytes.
         source_url:  Link to the original page, if the source has one.
         last_edited: When the original page was last edited, as the source reports it.
+        previous_filename: Name the file had before the connector renamed it. A
+                  Knowledge Base file still unchanged under that name is kept as it is.
     """
 
     filename: str
@@ -27,6 +29,7 @@ class ManifestEntry:
     size: int
     source_url: str | None = None
     last_edited: str | None = None
+    previous_filename: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -46,6 +49,10 @@ class ManifestEntry:
 
 class SourceFileUnavailable(Exception):
     """Raised when a source advertises a file but cannot provide its bytes."""
+
+
+class SourceFileUnreadable(SourceFileUnavailable):
+    """Raised when a file's content cannot be read until the file changes at the source."""
 
 
 class SyncCancelled(Exception):

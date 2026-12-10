@@ -4,7 +4,7 @@
 #     pull_request: https://github.com/open-webui/oikb/pull/61
 # ---
 
-"""Zotero connector - sync PDF attachment text from a Zotero library.
+"""Zotero connector - sync PDF and HTML snapshot text from a Zotero library.
 
 Auth via ZOTERO_LIBRARY_ID, ZOTERO_API_KEY, and optional ZOTERO_LIBRARY_TYPE.
 Source syntax: zotero:<collection>%%<subcollection>. Use bare zotero: for all
@@ -31,6 +31,11 @@ library ID (e.g. ZOTERO_API_KEY_123456). The global var is the fallback:
     ZOTERO_WEBDAV_URL_123456              ZOTERO_WEBDAV_URL
     ZOTERO_WEBDAV_USER_123456             ZOTERO_WEBDAV_USER
     ZOTERO_WEBDAV_PASSWORD_123456         ZOTERO_WEBDAV_PASSWORD
+    ZOTERO_INCLUDE_HTML_123456            ZOTERO_INCLUDE_HTML
+    ZOTERO_DOCLING_URL_123456             ZOTERO_DOCLING_URL
+    ZOTERO_DOCLING_PARAMS_123456          ZOTERO_DOCLING_PARAMS
+    ZOTERO_DOCLING_TIMEOUT_123456         ZOTERO_DOCLING_TIMEOUT
+    ZOTERO_OUTPUT_FORMAT_123456           ZOTERO_OUTPUT_FORMAT
 """
 
 from __future__ import annotations
@@ -38,18 +43,30 @@ from __future__ import annotations
 import html
 import hashlib
 import io
+import json
+import math
 import os
 import re
 import tempfile
 import zipfile
+import zlib
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
-from oikb.connectors import BaseConnector, ManifestEntry, SourceFileUnavailable
+from oikb.connectors import (
+    BaseConnector,
+    ManifestEntry,
+    SourceFileUnavailable,
+    SourceFileUnreadable,
+)
+from oikb.connectors.web import _html_to_text
 
 HIERARCHY_SEP = "%%"
+# Largest HTML page read out of a zipped snapshot.
+_MAX_HTML_BYTES = 50 * 1024 * 1024
 
 
 def _zotero_env(key: str, library_id: str | None, default: str = "") -> str:
@@ -71,10 +88,11 @@ class _ZoteroFile:
     attachment: dict[str, Any]
     notes: list[dict[str, Any]]
     annotations: list[dict[str, Any]]
+    html: bool = False
 
 
 class ZoteroConnector(BaseConnector):
-    """Sync PDF attachments in Zotero collections as extracted .txt files."""
+    """Sync PDF and HTML snapshot attachments in Zotero collections as extracted text files."""
 
     def __init__(
         self,
@@ -126,8 +144,55 @@ class ZoteroConnector(BaseConnector):
         self.webdav_url = (webdav_url or _zotero_env("ZOTERO_WEBDAV_URL", library_id)).rstrip("/")
         self.webdav_user = webdav_user or _zotero_env("ZOTERO_WEBDAV_USER", library_id)
         self.webdav_password = webdav_password or _zotero_env("ZOTERO_WEBDAV_PASSWORD", library_id)
+        self.include_html = _zotero_env("ZOTERO_INCLUDE_HTML", library_id).strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+        self.docling_url = _zotero_env("ZOTERO_DOCLING_URL", library_id).strip().rstrip("/")
+        if self.docling_url:
+            self._load_docling_settings(library_id)
+        self.output_format = _zotero_env("ZOTERO_OUTPUT_FORMAT", library_id, "txt").strip().lower()
+        if self.output_format not in {"txt", "md"}:
+            raise ValueError("ZOTERO_OUTPUT_FORMAT must be 'txt' or 'md'.")
+        if self.output_format == "md" and not self.docling_url:
+            raise ValueError("ZOTERO_OUTPUT_FORMAT=md requires ZOTERO_DOCLING_URL.")
+        self._ext = self.output_format
         self._files: dict[tuple[str, str], _ZoteroFile] = {}
         self._text_cache: dict[str, str] = {}
+        self._snapshots: list[tuple[Any, ...]] = []
+
+    def _load_docling_settings(self, library_id: str | None) -> None:
+        """Check the Docling settings without contacting the server or echoing their values."""
+        try:
+            parts = urlsplit(self.docling_url)
+            # httpx logs request URLs, so the URL must not carry credentials.
+            valid = (
+                parts.scheme in {"http", "https"}
+                and bool(parts.hostname)
+                and not (parts.username or parts.password or parts.query or parts.fragment)
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError(
+                "ZOTERO_DOCLING_URL must be an http(s) URL without credentials or query, "
+                "such as http://docling:5001."
+            )
+        if self.checksum_mode == "content":
+            # Content checksums extract every file on every sync.
+            raise ValueError("ZOTERO_CHECKSUM=content cannot be used with ZOTERO_DOCLING_URL.")
+        try:
+            params = json.loads(_zotero_env("ZOTERO_DOCLING_PARAMS", library_id) or "{}")
+        except ValueError:
+            params = None
+        if not isinstance(params, dict):
+            raise ValueError("ZOTERO_DOCLING_PARAMS must be a JSON object.")
+        self.docling_params: dict[str, Any] = params
+        try:
+            self.docling_timeout = float(_zotero_env("ZOTERO_DOCLING_TIMEOUT", library_id, "600"))
+        except ValueError:
+            self.docling_timeout = 0.0
+        if not (math.isfinite(self.docling_timeout) and self.docling_timeout > 0):
+            raise ValueError("ZOTERO_DOCLING_TIMEOUT must be a positive number of seconds.")
 
     def build_manifest(self) -> list[ManifestEntry]:
         collections = self._zot.everything(self._zot.collections())
@@ -164,6 +229,12 @@ class ZoteroConnector(BaseConnector):
                     and not item.get("data", {}).get("collections")
                 ):
                     self._add_item(item, self.unfiled_dir, entries)
+
+        # Snapshots are named after every PDF, so they never change a PDF's filename.
+        for path, item, attachment, notes, annotations in self._snapshots:
+            title = item.get("data", {}).get("title", "Untitled")
+            filename = self._unique_filename(path, self._filename(title, 0, self._ext))
+            self._add_file(entries, path, filename, item, attachment, notes, annotations, html=True)
 
         entries.sort(key=lambda entry: entry.display_path)
         return entries
@@ -220,28 +291,49 @@ class ZoteroConnector(BaseConnector):
         for index, attachment in enumerate(attachments):
             filename = self._unique_filename(
                 path,
-                self._filename(data.get("title", "Untitled"), index),
+                self._filename(data.get("title", "Untitled"), index, self._ext),
             )
-            annotations = parent_annotations
-            if self.include_annotations:
-                annotations = [
-                    *parent_annotations,
-                    *[
-                        child
-                        for child in self._zot.everything(self._zot.children(attachment["key"]))
-                        if child.get("data", {}).get("itemType") == "annotation"
-                    ],
-                ]
-            file = _ZoteroFile(item, attachment, notes, annotations)
-            self._files[(path, filename)] = file
-            entries.append(
-                ManifestEntry(
-                    filename=filename,
-                    path=path,
-                    checksum=self._checksum(file),
-                    size=0,
-                )
+            self._add_file(entries, path, filename, item, attachment, notes, parent_annotations)
+        if self.include_html:
+            self._snapshots.extend(
+                (path, item, child, notes, parent_annotations)
+                for child in children
+                if child not in attachments and self._is_html_attachment(child)
             )
+
+    def _add_file(
+        self,
+        entries: list[ManifestEntry],
+        path: str,
+        filename: str,
+        item: dict[str, Any],
+        attachment: dict[str, Any],
+        notes: list[dict[str, Any]],
+        parent_annotations: list[dict[str, Any]],
+        html: bool = False,
+    ) -> None:
+        annotations = parent_annotations
+        if self.include_annotations:
+            annotations = [
+                *parent_annotations,
+                *[
+                    child
+                    for child in self._zot.everything(self._zot.children(attachment["key"]))
+                    if child.get("data", {}).get("itemType") == "annotation"
+                ],
+            ]
+        file = _ZoteroFile(item, attachment, notes, annotations, html)
+        self._files[(path, filename)] = file
+        entries.append(
+            ManifestEntry(
+                filename=filename,
+                path=path,
+                checksum=self._checksum(file),
+                size=0,
+                # Files already in the Knowledge Base keep their .txt name and text.
+                previous_filename=filename.removesuffix("md") + "txt" if self._ext == "md" else None,
+            )
+        )
 
     @staticmethod
     def _roots(collections: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -284,11 +376,24 @@ class ZoteroConnector(BaseConnector):
         )
 
     @staticmethod
-    def _filename(title: str, index: int) -> str:
+    def _is_html_attachment(item: dict[str, Any]) -> bool:
+        data = item.get("data", {})
+        # Linked files and URLs have no file in Zotero storage.
+        if data.get("itemType") != "attachment" or data.get("linkMode") not in {
+            "imported_url", "imported_file",
+        }:
+            return False
+        return (data.get("contentType") or "").split(";")[0].strip().lower() == "text/html" or any(
+            (data.get(field) or "").lower().endswith((".html", ".htm"))
+            for field in ("filename", "title")
+        )
+
+    @staticmethod
+    def _filename(title: str, index: int, ext: str = "txt") -> str:
         name = re.sub(r"<[^>]+>", "", title)
         name = re.sub(r'[<>:"/\\|?*]', "_", name).strip() or "Untitled"
         suffix = f"_{index + 1}" if index else ""
-        return f"{name[:180]}{suffix}.txt"
+        return f"{name[:180]}{suffix}.{ext}"
 
     def _unique_filename(self, path: str, filename: str) -> str:
         if (path, filename) not in self._files:
@@ -314,7 +419,7 @@ class ZoteroConnector(BaseConnector):
         return hashlib.sha256(raw.encode()).hexdigest()
 
     def _file_text(self, file: _ZoteroFile) -> str:
-        parts = [self._attachment_text(file.attachment["key"])]
+        parts = [self._attachment_text(file.attachment, file.html)]
         if self.include_notes:
             notes = [
                 html.unescape(
@@ -350,9 +455,30 @@ class ZoteroConnector(BaseConnector):
                 parts.append("Zotero annotations\n\n" + "\n\n".join(annotations))
         return "\n\n".join(part for part in parts if part)
 
-    def _attachment_text(self, attachment_key: str) -> str:
+    def _attachment_text(self, attachment: dict[str, Any], html: bool = False) -> str:
+        attachment_key = attachment["key"]
         if attachment_key in self._text_cache:
             return self._text_cache[attachment_key]
+
+        if html or self.docling_url:
+            # Zotero's own full text is skipped: it is raw HTML for snapshots,
+            # and with Docling on, every file must come from Docling.
+            content = self._attachment_bytes(attachment_key, html)
+            if html:
+                content = _snapshot_html(content, attachment.get("data", {}).get("filename") or "")
+            if self.docling_url:
+                text = self._docling_text(f"{attachment_key}.{'html' if html else 'pdf'}", content)
+            else:
+                charset = re.search(rb"charset=[\"']?([\w-]+)", content[:2048])
+                try:
+                    page = content.decode(charset.group(1).decode() if charset else "utf-8", "replace")
+                except LookupError:
+                    page = content.decode("utf-8", "replace")
+                text = _html_to_text(page)
+            if not text.strip():
+                raise SourceFileUnreadable(f"No text found in attachment {attachment_key}")
+            self._text_cache[attachment_key] = text
+            return text
 
         try:
             text = self._zot.fulltext_item(attachment_key).get("content", "")
@@ -362,8 +488,11 @@ class ZoteroConnector(BaseConnector):
         except Exception:
             pass
 
+        return self._extract_pdf_text(attachment_key, self._attachment_bytes(attachment_key))
+
+    def _attachment_bytes(self, attachment_key: str, html: bool = False) -> bytes:
         try:
-            pdf_bytes = self._zot.file(attachment_key)
+            return self._zot.file(attachment_key)
         except Exception as exc:
             response = getattr(exc, "response", None)
             if getattr(response, "status_code", None) != 404 and "404" not in str(exc):
@@ -372,9 +501,34 @@ class ZoteroConnector(BaseConnector):
                 raise SourceFileUnavailable(
                     f"Zotero has no downloadable file for attachment {attachment_key}"
                 ) from exc
-            pdf_bytes = self._webdav_file(attachment_key)
+            return self._webdav_file(attachment_key, html)
 
-        return self._extract_pdf_text(attachment_key, pdf_bytes)
+    def _docling_text(self, filename: str, content: bytes) -> str:
+        """Convert one file with docling-serve. Errors never include the URL or the params."""
+        data = {key: _form_value(value) for key, value in self.docling_params.items() if value is not None}
+        data["to_formats"] = "md" if self.output_format == "md" else "text"
+        try:
+            response = httpx.post(
+                f"{self.docling_url}/v1/convert/file",
+                data=data,
+                files={"files": (filename, content)},
+                timeout=self.docling_timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise SourceFileUnavailable(f"Docling request failed: {type(exc).__name__}") from None
+        if response.status_code != 200:
+            raise SourceFileUnavailable(f"Docling returned HTTP {response.status_code}")
+        try:
+            result = response.json()
+            document = result.get("document") or {}
+        except (ValueError, AttributeError):
+            raise SourceFileUnavailable("Docling returned an unexpected response") from None
+        text = document.get("md_content" if self.output_format == "md" else "text_content") or ""
+        if not text.strip():
+            raise SourceFileUnreadable(
+                f"Docling returned no text for {filename} (status: {result.get('status')})"
+            )
+        return text
 
     def _extract_pdf_text(self, attachment_key: str, pdf_bytes: bytes) -> str:
         try:
@@ -400,7 +554,7 @@ class ZoteroConnector(BaseConnector):
             except OSError:
                 pass
 
-    def _webdav_file(self, attachment_key: str) -> bytes:
+    def _webdav_file(self, attachment_key: str, html: bool = False) -> bytes:
         auth = None
         if self.webdav_user or self.webdav_password:
             auth = (self.webdav_user, self.webdav_password)
@@ -411,6 +565,8 @@ class ZoteroConnector(BaseConnector):
                 f"Zotero/WebDAV have no downloadable file for attachment {attachment_key}"
             )
         response.raise_for_status()
+        if html:
+            return response.content
         try:
             with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
                 for name in archive.namelist():
@@ -423,6 +579,44 @@ class ZoteroConnector(BaseConnector):
         raise SourceFileUnavailable(
             f"WebDAV archive for attachment {attachment_key} does not contain a PDF"
         )
+
+
+def _form_value(value: Any) -> Any:
+    """Encode a Docling option as a multipart form field; a list becomes repeated fields."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, dict):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return [json.dumps(item) if isinstance(item, (dict, list)) else _form_value(item) for item in value]
+    return str(value)
+
+
+def _snapshot_html(content: bytes, filename: str) -> bytes:
+    """Return a snapshot's HTML page. Zotero stores snapshots zipped, with their assets."""
+    if not content.startswith(b"PK"):
+        return content
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            pages = [
+                info for info in archive.infolist()
+                if info.filename.lower().endswith((".html", ".htm"))
+            ]
+            if not pages:
+                raise SourceFileUnreadable("Zotero snapshot archive contains no HTML page")
+            # The attachment's own file, at any depth, else the largest page.
+            page = next(
+                (info for info in pages if info.filename.rsplit("/", 1)[-1] == filename),
+                max(pages, key=lambda info: info.file_size),
+            )
+            with archive.open(page) as member:
+                html_bytes = member.read(_MAX_HTML_BYTES + 1)
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError) as exc:
+        # RuntimeError: encrypted. NotImplementedError: unsupported compression.
+        raise SourceFileUnreadable(f"Zotero snapshot archive cannot be read: {exc}") from exc
+    if len(html_bytes) > _MAX_HTML_BYTES:
+        raise SourceFileUnreadable("Zotero snapshot HTML page is larger than 50 MB")
+    return html_bytes
 
 
 def parse_zotero_source(source: str) -> dict[str, str | None]:
