@@ -473,6 +473,12 @@ def _parse_auth_option(pairs: tuple[str, ...]) -> dict[str, str]:
     "(Confluence, Notion, Jira, Craft). In .oikb.yaml mode it turns the header on for every entry.",
 )
 @click.option(
+    "--no-process",
+    is_flag=True,
+    help="Store files in the KB without content extraction or embedding. "
+    "Ignored in .oikb.yaml mode — set process: false on the entry instead.",
+)
+@click.option(
     "--auth",
     "auth_pairs",
     multiple=True,
@@ -495,6 +501,7 @@ def sync(
     concurrency: int,
     max_file_size: str | None,
     include_source_header: bool,
+    no_process: bool,
     auth_pairs: tuple[str, ...],
 ):
     """Incremental sync from a source to a Knowledge Base.
@@ -610,6 +617,7 @@ def sync(
             quiet=quiet,
             concurrency=concurrency,
             manifest_filter=_build_cli_filter(max_file_size),
+            process=not no_process,
         )
     except Exception as e:
         click.echo(click.style(f"Sync failed: {e}", fg="red"), err=True)
