@@ -13,6 +13,7 @@ def test_parse_hierarchical_source() -> None:
         "base_url": None,
         "space_key": "ABC",
         "structure": "hierarchical",
+        "format": "txt",
     }
 
 
@@ -23,6 +24,7 @@ def test_parse_url_source_with_structure() -> None:
         "base_url": "https://company.atlassian.net",
         "space_key": "ABC",
         "structure": "hierarchical",
+        "format": "txt",
     }
 
 
@@ -296,3 +298,120 @@ def test_cli_passes_source_auth_and_can_override_basic_env(monkeypatch):
     }) as connector:
         connector.build_manifest()
     assert route.calls[0].request.headers["Authorization"] == "Bearer pat"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("confluence:ABC", "txt"), ("confluence:ABC?format=md", "md")],
+)
+def test_parse_format(source: str, expected: str) -> None:
+    assert parse_confluence_source(source)["format"] == expected
+
+
+def test_parse_rejects_invalid_format() -> None:
+    with pytest.raises(ValueError, match="format=txt or format=md"):
+        parse_confluence_source("confluence:ABC?format=html")
+
+
+@respx.mock
+def test_markdown_format_names_files_md_and_changes_checksum() -> None:
+    respx.get(
+        "https://test.atlassian.net/wiki/api/v2/spaces/123456789/pages"
+    ).mock(return_value=httpx.Response(200, json={"results": _pages()}))
+    content = respx.get("https://test.atlassian.net/wiki/api/v2/pages/2").mock(
+        return_value=httpx.Response(
+            200,
+            json={"body": {"storage": {"value": "<h2>Leave</h2><ul><li>Annual</li></ul>"}}},
+        )
+    )
+    entries = {}
+    for fmt in ("txt", "md"):
+        connector = ConfluenceConnector(
+            space_key="123456789",
+            base_url="https://test.atlassian.net",
+            token="token",
+            structure="hierarchical",
+            fmt=fmt,
+        )
+        try:
+            entries[fmt] = {e.display_path: e for e in connector.build_manifest()}
+            if fmt == "md":
+                assert connector.read_file("FAQ", "Benefits.md") == b"## Leave\n\n- Annual"
+        finally:
+            connector.close()
+
+    assert "FAQ/Benefits.md" in entries["md"]
+    assert (
+        entries["md"]["FAQ/Benefits.md"].checksum
+        != entries["txt"]["FAQ/Benefits.txt"].checksum
+    )
+    assert content.called
+
+
+def test_cli_passes_format():
+    from oikb.cli import _resolve_connector
+    with _resolve_connector("confluence:ENG?format=md", auth={
+        "base_url": "https://wiki.example", "user": "", "token": "pat", "api_version": "v1",
+    }) as connector:
+        assert connector.fmt == "md"
+
+
+@pytest.mark.parametrize(
+    ("storage", "expected"),
+    [
+        (
+            (
+                "<h1>Policy</h1><p>Read <strong>this </strong>first, "
+                '<a href="https://example.com">here</a>.</p>'
+            ),
+            "# Policy\n\nRead **this** first, [here](https://example.com).",
+        ),
+        (
+            "<ol><li>One<ul><li>Sub</li></ul></li><li><p>Two</p><p>more</p></li></ol>",
+            "1. One\n  - Sub\n2. Two\n  more",
+        ),
+        (
+            (
+                '<table><tr><th>Card</th><th>Fee | AZN</th></tr>'
+                '<tr><td rowspan="2">Gold</td><td><p>1</p><p>year</p></td></tr>'
+                "<tr><td>2</td></tr></table>"
+            ),
+            "| Card | Fee \\| AZN |\n| --- | --- |\n| Gold | 1 year |\n|  | 2 |",
+        ),
+        (
+            (
+                '<table><tr><td colspan="2">Head</td></tr><tr><td>a'
+                "<table><tr><td>in</td></tr></table></td><td>b</td></tr></table>"
+            ),
+            "| Head |  |\n| --- | --- |\n| a in | b |",
+        ),
+        (
+            (
+                '<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">sql'
+                "</ac:parameter><ac:plain-text-body><![CDATA[SELECT 1 < 2;]]>"
+                "</ac:plain-text-body></ac:structured-macro>"
+            ),
+            "```sql\nSELECT 1 < 2;\n```",
+        ),
+        (
+            (
+                '<p><ac:link><ri:page ri:content-title="Other" />'
+                "<ac:plain-text-link-body><![CDATA[Other]]></ac:plain-text-link-body>"
+                "</ac:link></p><p>a<br/>b &amp; c</p>"
+            ),
+            "a\nb & c",
+        ),
+        (
+            (
+                "<ac:task-list><ac:task><ac:task-id>1</ac:task-id>"
+                "<ac:task-status>incomplete</ac:task-status>"
+                "<ac:task-body>Sign</ac:task-body></ac:task></ac:task-list>"
+            ),
+            "- [ ] Sign",
+        ),
+    ],
+)
+def test_storage_to_markdown(storage: str, expected: str) -> None:
+    from oikb.connectors.confluence import _storage_to_markdown
+
+    assert _storage_to_markdown(storage) == expected
