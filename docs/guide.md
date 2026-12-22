@@ -477,11 +477,18 @@ oikb sync confluence:SPACE_KEY --kb-id your-kb-id
 
 # Preserve the Confluence page hierarchy in manifest paths.
 oikb sync 'confluence:SPACE_KEY?structure=hierarchical' --kb-id your-kb-id
+
+# Sync pages as Markdown instead of plain text.
+oikb sync 'confluence:SPACE_KEY?format=md' --kb-id your-kb-id
 ```
 
 With hierarchical structure enabled, existing `filter.include` and
 `filter.exclude` patterns can select page trees, for example
 `Engineering/Runbooks*`.
+
+`format=txt` (default) syncs each page as plain text. `format=md` syncs it as
+a `.md` file that keeps headings, lists, tables, emphasis, links and code
+blocks. Switching the format uploads every page again under its new name.
 
 Cloud uses REST API v2 by default. Set `CONFLUENCE_URL` to your instance URL,
 `CONFLUENCE_USER` to your email, and `CONFLUENCE_TOKEN` to your API token.

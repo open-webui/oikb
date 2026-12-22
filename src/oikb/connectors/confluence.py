@@ -13,6 +13,7 @@ import os
 import re
 from collections import Counter
 from dataclasses import replace
+from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
@@ -70,6 +71,287 @@ def _storage_to_text(storage_html: str) -> str:
     return _PARKED.sub(lambda m: parked[int(m.group(1))].strip(), text).strip()
 
 
+_HEADINGS = {f"h{n}": n for n in range(1, 7)}
+_MARKS = {"strong": "**", "b": "**", "em": "*", "i": "*", "code": "`", "s": "~~", "del": "~~"}
+# Macro settings, task bookkeeping and styling are not page text.
+_SKIP = {"script", "style", "ac:parameter", "ac:task-id", "ac:task-status", "ac:placeholder"}
+_LISTS = {"ul", "ol", "ac:task-list"}
+_ITEMS = {"li", "ac:task"}
+_BLOCKS = {"p", "div", "section", "ac:structured-macro", "ac:rich-text-body", "ac:layout-cell"}
+_SPACE = re.compile(r"\s+")
+
+
+def _storage_to_markdown(storage_html: str) -> str:
+    """Convert Confluence storage format (XHTML) to Markdown.
+
+    Keeps headings, lists, tables, emphasis, links and code blocks, so the
+    Knowledge Base can split a page by its sections and keep table rows whole.
+    """
+    if not storage_html:
+        return ""
+    parked: list[str] = []
+
+    def _park(match: re.Match) -> str:
+        parked.append(match.group(1))
+        return f"\x00{len(parked) - 1}\x00"
+
+    text = _CDATA.sub(_park, _LINK_BODY.sub(" ", storage_html))
+    writer = _MarkdownWriter(parked)
+    writer.feed(text)
+    return writer.result()
+
+
+class _MarkdownWriter(HTMLParser):
+    def __init__(self, parked: list[str]):
+        super().__init__(convert_charrefs=True)
+        self._parked = parked
+        self._blocks: list[str] = []
+        self._buf: list[str] = []
+        self._saved: list[list[str]] = []
+        self._marks: list[tuple[str, list[str], int, str | None]] = []
+        self._skip = 0
+        self._heading = 0
+        self._quote = 0
+        self._lists: list[list] = []
+        self._list_lines: list[str] = []
+        self._bullet: str | None = None
+        self._tables: list[list[list[tuple[str, int, int]]]] = []
+        self._cell: tuple[int, int] | None = None
+        self._param: str | None = None
+        self._language = ""
+        self._pre = False
+
+    # Text -----------------------------------------------------------------
+
+    def handle_data(self, data: str) -> None:
+        if self._param == "language":
+            self._language = data.strip()
+        if self._skip:
+            return
+        for i, part in enumerate(_PARKED.split(data)):
+            if i % 2:
+                self._code(self._parked[int(part)])
+            elif part:
+                self._buf.append(part)
+
+    def _code(self, code: str) -> None:
+        code = code.strip("\n")
+        if not code.strip():
+            return
+        if self._in_cell():
+            self._buf.append(f" {_SPACE.sub(' ', code).strip()} ")
+            return
+        self._flush()
+        fence = "````" if "```" in code else "```"
+        self._emit(f"{fence}{self._language}\n{code}\n{fence}")
+        self._language = ""
+
+    def _take(self) -> str:
+        text = "".join(self._buf)
+        self._buf = []
+        lines = (_INLINE_SPACE.sub(" ", line).strip() for line in text.split("\n"))
+        return "\n".join(line for line in lines if line)
+
+    def _flush(self) -> None:
+        text = self._take()
+        if not text:
+            return
+        if self._lists:
+            indent = "  " * (len(self._lists) - 1)
+            prefix = self._bullet or indent + "  "
+            self._bullet = None
+            self._list_lines.extend(
+                (prefix if i == 0 else indent + "  ") + line
+                for i, line in enumerate(text.split("\n"))
+            )
+        elif self._heading:
+            self._emit("#" * self._heading + " " + text.replace("\n", " "))
+        else:
+            self._emit(text)
+
+    def _emit(self, block: str) -> None:
+        if self._quote:
+            block = "\n".join(f"> {line}" if line else ">" for line in block.split("\n"))
+        self._blocks.append(block)
+
+    def _in_cell(self) -> bool:
+        return self._cell is not None or len(self._tables) > 1
+
+    def _break(self) -> None:
+        if self._in_cell():
+            self._buf.append(" ")
+        else:
+            self._flush()
+
+    # Tags -----------------------------------------------------------------
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "ac:parameter":
+            self._param = attributes.get("ac:name")
+        if tag in _SKIP:
+            self._skip += 1
+            return
+        if tag in _MARKS and not self._heading:
+            self._marks.append((tag, self._buf, len(self._buf), None))
+        elif tag == "a":
+            self._marks.append((tag, self._buf, len(self._buf), attributes.get("href")))
+        elif tag == "br":
+            self._buf.append(" " if self._in_cell() else "\n")
+        elif tag in _HEADINGS:
+            self._break()
+            if not self._in_cell():
+                self._heading = _HEADINGS[tag]
+        elif tag in _BLOCKS or tag == "blockquote":
+            self._break()
+            if tag == "blockquote":
+                self._quote += 1
+        elif tag == "hr" and not self._in_cell():
+            self._flush()
+            self._emit("---")
+        elif tag in _LISTS:
+            self._break()
+            if not self._in_cell():
+                self._lists.append([tag, 0])
+        elif tag in _ITEMS:
+            self._break()
+            if self._lists and not self._in_cell():
+                kind = self._lists[-1]
+                kind[1] += 1
+                indent = "  " * (len(self._lists) - 1)
+                marker = {"ol": f"{kind[1]}.", "ac:task-list": "- [ ]"}.get(kind[0], "-")
+                self._bullet = f"{indent}{marker} "
+        elif tag == "pre" and not self._in_cell():
+            self._flush()
+            self._saved.append(self._buf)
+            self._buf = []
+            self._pre = True
+        elif tag == "table":
+            if not self._in_cell():
+                self._flush()
+            self._tables.append([])
+        elif tag == "tr" and len(self._tables) == 1:
+            self._tables[0].append([])
+        elif tag in {"td", "th"} and len(self._tables) == 1:
+            self._saved.append(self._buf)
+            self._buf = []
+            self._cell = (_span(attributes.get("colspan")), _span(attributes.get("rowspan")))
+        elif tag in {"td", "th"}:
+            self._buf.append(" ")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"br", "hr"}:
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "ac:parameter":
+            self._param = None
+        if tag in _SKIP:
+            self._skip = max(self._skip - 1, 0)
+            return
+        if tag in _MARKS or tag == "a":
+            self._close_mark(tag)
+        elif tag in _HEADINGS:
+            if self._heading:
+                self._flush()
+                self._heading = 0
+        elif tag in _BLOCKS or tag == "blockquote":
+            self._break()
+            if tag == "blockquote" and self._quote:
+                self._quote -= 1
+        elif tag in _LISTS:
+            self._break()
+            if self._lists and not self._in_cell():
+                self._lists.pop()
+                if not self._lists:
+                    self._emit("\n".join(self._list_lines))
+                    self._list_lines = []
+        elif tag in _ITEMS:
+            self._break()
+        elif tag in {"td", "th"} and self._cell is not None and len(self._tables) == 1:
+            text = _SPACE.sub(" ", "".join(self._buf)).strip().replace("|", "\\|")
+            self._buf = self._saved.pop()
+            if not self._tables[0]:
+                self._tables[0].append([])
+            self._tables[0][-1].append((text, *self._cell))
+            self._cell = None
+        elif tag == "pre" and self._pre:
+            code = "".join(self._buf)
+            self._buf = self._saved.pop()
+            self._pre = False
+            self._code(code)
+        elif tag == "table" and self._tables:
+            rows = self._tables.pop()
+            if not self._tables:
+                table = _render_table(rows)
+                if table:
+                    self._emit(table)
+
+    def _close_mark(self, tag: str) -> None:
+        for i in range(len(self._marks) - 1, -1, -1):
+            if self._marks[i][0] == tag:
+                break
+        else:
+            return
+        _, buf, start, href = self._marks.pop(i)
+        if buf is not self._buf:
+            return
+        segment = "".join(buf[start:])
+        core = segment.strip()
+        if not core:
+            return
+        lead = segment[: len(segment) - len(segment.lstrip())]
+        trail = segment[len(segment.rstrip()):]
+        if tag == "a":
+            if not href or not href.startswith(("http://", "https://")) or core == href:
+                return
+            core = f"[{core}]({href})"
+        else:
+            core = f"{_MARKS[tag]}{core}{_MARKS[tag]}"
+        buf[start:] = [lead + core + trail]
+
+    def result(self) -> str:
+        self._flush()
+        if self._list_lines:
+            self._emit("\n".join(self._list_lines))
+        return "\n\n".join(self._blocks).strip()
+
+
+def _span(value: str | None) -> int:
+    try:
+        return max(int(value or 1), 1)
+    except ValueError:
+        return 1
+
+
+def _render_table(rows: list[list[tuple[str, int, int]]]) -> str:
+    """Render rows of (text, colspan, rowspan) cells as a Markdown table."""
+    grid: list[list[str]] = []
+    pending: dict[int, int] = {}
+    for row in rows:
+        cells: list[str] = []
+        for text, colspan, rowspan in row:
+            while pending.get(len(cells), 0):
+                pending[len(cells)] -= 1
+                cells.append("")
+            for _ in range(colspan):
+                if rowspan > 1:
+                    pending[len(cells)] = rowspan - 1
+                cells.append(text if _ == 0 else "")
+        while pending.get(len(cells), 0):
+            pending[len(cells)] -= 1
+            cells.append("")
+        if any(cells):
+            grid.append(cells)
+    if not grid:
+        return ""
+    width = max(len(cells) for cells in grid)
+    grid = [cells + [""] * (width - len(cells)) for cells in grid]
+    lines = ["| " + " | ".join(grid[0]) + " |", "|" + " --- |" * width]
+    lines += ["| " + " | ".join(cells) + " |" for cells in grid[1:]]
+    return "\n".join(lines)
+
+
 class ConfluenceConnector(BaseConnector):
     """Sync pages from a Confluence space.
 
@@ -79,6 +361,7 @@ class ConfluenceConnector(BaseConnector):
         user:      Confluence user email (or CONFLUENCE_USER env var).
         token:     Confluence API token (or CONFLUENCE_TOKEN env var).
         structure: "flat" or "hierarchical" manifest paths.
+        fmt:       "txt" (plain text) or "md" (Markdown with headings and tables).
         api_version: "v1" or "v2" (or CONFLUENCE_API_VERSION, default "v2").
     """
 
@@ -90,11 +373,16 @@ class ConfluenceConnector(BaseConnector):
         token: str | None = None,
         structure: str = "flat",
         api_version: str | None = None,
+        fmt: str = "txt",
     ):
         if structure not in {"flat", "hierarchical"}:
             raise ValueError("structure must be 'flat' or 'hierarchical'")
+        if fmt not in {"txt", "md"}:
+            raise ValueError("format must be 'txt' or 'md'")
         self.space_key = space_key
         self.structure = structure
+        self.fmt = fmt
+        self._ext = f".{fmt}"
         self._api_version = (api_version or os.environ.get("CONFLUENCE_API_VERSION", "v2")).lower()
         if self._api_version not in {"v1", "v2"}:
             raise ValueError("CONFLUENCE_API_VERSION must be 'v1' or 'v2'")
@@ -194,11 +482,11 @@ class ConfluenceConnector(BaseConnector):
         for index, (page, entry) in enumerate(zip(pages, entries)):
             if counts[entry.display_path] > 1:
                 # Rename every colliding title so API ordering cannot change identity.
-                stem = entry.filename.removesuffix(".txt") + f"_{page['id']}"
-                candidate = replace(entry, filename=f"{stem}.txt")
+                stem = entry.filename.removesuffix(self._ext) + f"_{page['id']}"
+                candidate = replace(entry, filename=f"{stem}{self._ext}")
                 while candidate.display_path in reserved:
                     stem += "_"
-                    candidate = replace(entry, filename=f"{stem}.txt")
+                    candidate = replace(entry, filename=f"{stem}{self._ext}")
                 entry = entries[index] = candidate
                 reserved.add(entry.display_path)
             self._page_cache[entry.display_path] = str(page["id"])
@@ -211,8 +499,10 @@ class ConfluenceConnector(BaseConnector):
         page_id = str(page["id"])
         title = page["title"]
         version = page.get("version", {}).get("number", 0)
-        checksum = hashlib.sha256(f"{page_id}:v{version}".encode()).hexdigest()[:16]
-        filename = self._safe_name(title) + ".txt"
+        # Plain text keeps its old checksum so existing Knowledge Bases do not re-sync.
+        key = f"{page_id}:v{version}" + ("" if self.fmt == "txt" else f":{self.fmt}")
+        checksum = hashlib.sha256(key.encode()).hexdigest()[:16]
+        filename = self._safe_name(title) + self._ext
         path = self._page_path(page, pages_by_id)
         page_version = page.get("version", {})
         base_url = str(self._http.base_url).rstrip("/")
@@ -272,7 +562,7 @@ class ConfluenceConnector(BaseConnector):
         data = resp.json()
 
         storage = data.get("body", {}).get("storage", {}).get("value", "")
-        text = _storage_to_text(storage)
+        text = _storage_to_markdown(storage) if self.fmt == "md" else _storage_to_text(storage)
         if not text:
             # Open WebUI extracts text as part of POST /files/ and answers 400
             # for a file it can get nothing out of, so uploading this would fail
@@ -294,6 +584,7 @@ def parse_confluence_source(source: str) -> dict[str, str | None]:
         confluence:ENG
         confluence:https://company.atlassian.net/ENG
         confluence:ENG?structure=hierarchical
+        confluence:ENG?format=md
     """
     source = source.removeprefix("confluence:")
     is_url = source.startswith(("http://", "https://"))
@@ -306,15 +597,19 @@ def parse_confluence_source(source: str) -> dict[str, str | None]:
         raise ValueError("Invalid Confluence source. Expected: confluence:SPACEKEY")
 
     params = dict(parse_qsl(parsed.query, keep_blank_values=True))
-    unknown = set(params) - {"structure"}
+    unknown = set(params) - {"structure", "format"}
     if unknown:
         raise ValueError(f"Invalid Confluence source. Unknown parameter: {min(unknown)}")
     structure = params.get("structure", "flat")
     if structure not in {"flat", "hierarchical"}:
         raise ValueError("Invalid Confluence source. Expected structure=flat or structure=hierarchical")
+    fmt = params.get("format", "txt")
+    if fmt not in {"txt", "md"}:
+        raise ValueError("Invalid Confluence source. Expected format=txt or format=md")
 
     return {
         "base_url": f"{parsed.scheme}://{parsed.netloc}{base_path}" if is_url else None,
         "space_key": space_key,
         "structure": structure,
+        "format": fmt,
     }

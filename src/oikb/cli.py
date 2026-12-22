@@ -128,6 +128,7 @@ def _resolve_connector(
         return ConfluenceConnector(
             space_key=parsed["space_key"],
             structure=parsed.get("structure", "flat"),
+            fmt=parsed.get("format", "txt"),
             **_with_auth({"base_url": parsed.get("base_url")}, auth),
         )
 
